@@ -153,7 +153,7 @@ async function flushEmails() {
   try { for (const m of E.pendingEmails()) {
     if (E.db.run(`UPDATE emails SET status='enviando' WHERE id=? AND status='pendiente'`, [m.id]).changes !== 1) continue;
     try { const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + emailCfg.key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: emailCfg.from, to: [m.to_addr], subject: m.subject, text: m.body }) });
+        body: JSON.stringify({ from: emailCfg.from, to: [m.to_addr], subject: m.subject, text: m.body, ...(m.kind === 'notifica_admin' ? {} : { html: E.emailHtml({ subject: m.subject, text: m.body }) }) }) });
       E.emailDone(m.id, r.ok, r.ok ? null : (await r.text()).slice(0, 300)); } catch (e) { E.emailDone(m.id, false, e.message); }
   } } finally { mailing = false; }
 }
@@ -171,7 +171,7 @@ async function flushStaffAlerts() {
     } catch (e) { E.staffAlertDone(a.id, false, e.message); }
   } } finally { alerting = false; }
 }
-function tick() { try { const r = E.runJobs(); if (r.length) console.log('[worker]', r); E.autoCash(); flushOutbox(); flushEmails(); flushStaffAlerts(); syncCalendars(); } catch (e) { console.error('[worker]', e); } }
+function tick() { try { const r = E.runJobs(); if (r.length) console.log('[worker]', r); E.autoCash(); E.releaseHeldEmails(); flushOutbox(); flushEmails(); flushStaffAlerts(); syncCalendars(); } catch (e) { console.error('[worker]', e); } }
 setInterval(tick, 60_000); tick();
 
 // ---- API del panel: todo pasa por los permisos de src/access.js ----
@@ -289,7 +289,7 @@ async function rpc(method, args, user) {
     if (method === 'emailTest') {
       const to = String((args[0] || {}).to || E.settings().admin_email || '').trim(); if (!/@/.test(to)) throw new Error('Poné un mail para la prueba.');
       if (!emailCfg.key) throw new Error('Primero conectá el mail.');
-      const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + emailCfg.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: emailCfg.from, to: [to], subject: 'Prueba · Éveil Estudio', text: '¡Funciona! Así les van a llegar los recordatorios a las clientas.' }) });
+      const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + emailCfg.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: emailCfg.from, to: [to], subject: 'Prueba · Éveil Estudio', text: '¡Funciona! Así les van a llegar los mails a las clientas.', html: E.emailHtml({ subject: 'Prueba', text: 'Hola.\nAsí les van a llegar los mails a las clientas.\nEl recordatorio, la confirmación y los cambios de turno salen con este diseño.\nVer la web de reservas: ' + (E.settings().public_url || '') + '/reservar' }) }) });
       if (!r.ok) throw new Error('No salió: ' + (await r.text()).slice(0, 200)); return { ok: true, to };
     }
     if (method === 'simInbound') { const r = await lia.handleInbound(args[0], args[1], null, null, args[2] || null); setImmediate(syncCalendars); return { reply: r.reply, paused: !!r.paused, engine: r.engine }; }
