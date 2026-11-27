@@ -51,7 +51,7 @@ const RULES = {
   supplyYields: R('adm.costos'), saveSupplyCost: R('adm.costos'), serviceSupplies: R('adm.costos'), saveServiceSupplies: R('adm.costos'), serviceCosts: R('adm.costos'),
   listFixedCosts: R('adm.tablero'), saveFixedCost: R('adm.tablero'), monthBoard: R('adm.tablero'), invoiceWeeks: R('adm.facturacion'), invoiceDraft: R('adm.facturacion'), listInvoices: R('adm.facturacion'),
   savePrefs: R(['tur.editar', 'menu.clientes'], 'prefScope'), addResultPhoto: R(['tur.editar', 'menu.clientes'], 'appt0Obj'), resultPhotos: R(['menu.clientes']), deleteResultPhoto: R('menu.clientes'),
-  proDelay: R('tur.editar', 'apptObj'), photoData: R(['tur.editar', 'menu.clientes'], 'photoScope'), lateToday: R(['menu.turnos', 'menu.semana'], 'filterAppts'),
+  proDelay: R('tur.editar', 'apptObj'), photoData: R(['tur.editar', 'menu.clientes'], 'photoScope'), lateToday: R(['menu.turnos', 'menu.semana'], 'filterAppts'), tomorrowReminders: R('tur.recordatorio_wa', 'filterAppts'),
   careTexts: R('ajustes.general'), saveCare: R('ajustes.general'), saveDoorImage: R('ajustes.general'), lastVisit: R('menu.clientes'), clientPrefs: R('menu.clientes'),
   listComplaints: R('menu.whatsapp'), resolveComplaint: R('menu.whatsapp'), listStaffAlerts: R('menu.whatsapp'),
   suggestFollowups: R(['menu.clientes', 'menu.whatsapp']), draftFollowup: R(['menu.clientes', 'menu.whatsapp']), followupPurposes: R(null),

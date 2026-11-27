@@ -157,6 +157,10 @@ export function extend6(E) {
     const r = E.sendToConv(conv.id, { text: `¡Gracias por venir${c.first_name ? ', ' + c.first_name : ''}! 💛 Te dejo el detalle de hoy: ${svc} (${fmtDate(a.date)}, con ${a.pro_name}). ${det}. Total abonado: ${money(total)}.`, author: 'auto', template: 'eveil_recibo', params: [c.first_name || '', svc, det, money(total)], jobId: j.id });
     return [r.ok ? 'enviado' : 'omitido', r.ok ? 'recibo' : r.reason]; };
   E.lateToday = () => all(`SELECT id FROM appointments WHERE date=? AND late_note IS NOT NULL AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado')`, [absDate(E.now())]).map(r => E.getAppt(r.id));
+  // Recordatorios de mañana (para mandar a mano desde el celular mientras WhatsApp no está conectado)
+  E.tomorrowReminders = () => all(`SELECT a.id FROM appointments a WHERE a.date=? AND a.deleted_at IS NULL AND a.status IN ('pendiente_sena','confirmado') ORDER BY a.start_min`, [absDate(E.now() + 1440)])
+    .map(r => { const a = E.getAppt(r.id); const c = get('SELECT email FROM clients WHERE id=?', [a.client_id]) || {};
+      return { ...a, services: E.apptServices(a), email_auto: !!(S().email_live && a.source !== 'importado' && /@/.test(c.email || '')) }; });
   E.careTexts = () => (E.ensureCareSeed(), all("SELECT id, category, name, COALESCE(care_text,'') care_text FROM services WHERE active=1 ORDER BY category, sort, name"));
   E.saveCare = ({ serviceId, text }) => { run('UPDATE services SET care_text=? WHERE id=?', [String(text || '').slice(0, 600), serviceId]); return { ok: true }; };
   E.saveDoorImage = dataUrl => { const id = dataUrl ? E.saveFile({ kind: 'puerta', dataUrl, name: 'puerta' }) : null; E.setSetting('door_image', id); return { ok: true }; };
