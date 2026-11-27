@@ -81,7 +81,10 @@ cat > /etc/cron.d/eveil-backup <<EOF
 0 4 * * * root sqlite3 $DATA/eveil.sqlite ".backup '/var/backups/eveil/eveil-\$(date +\%F).sqlite'" && find /var/backups/eveil -name '*.sqlite' -mtime +30 -delete
 EOF
 
-ufw allow OpenSSH >/dev/null; ufw allow 80 >/dev/null; ufw allow 443 >/dev/null; ufw --force enable >/dev/null
+# el acceso remoto (SSH) puede estar en otro puerto (en DonWeb suele ser 5770): se deja abierto el que use el servidor
+SSH_PORTS=$( (sshd -T 2>/dev/null | awk '/^port /{print $2}'; ss -tlnp 2>/dev/null | awk '/sshd/{split($4,a,":"); print a[length(a)]}') | sort -u)
+for p in ${SSH_PORTS:-22}; do ufw allow "$p"/tcp >/dev/null; done
+ufw allow 22/tcp >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw --force enable >/dev/null
 systemctl daemon-reload && systemctl enable --now eveil && systemctl restart caddy
 sleep 3; curl -fsS http://127.0.0.1:3000/health && echo
 echo "==> Listo. Entrá a https://$DOMAIN (puede tardar 1-2 minutos el certificado HTTPS)."
