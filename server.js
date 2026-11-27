@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createEngine, nodeAdapter, TEMPLATES, lc } from './src/engine.js';
 import { seedEveil } from './src/seed.js';
 import { createLia, anthropicClient } from './src/lia.js';
-import { waConfig, waReady, verifySignature, parseWebhook, sendWhatsApp, downloadMedia } from './src/whatsapp.js';
+import { waConfig, waReady, verifySignature, verifyYCloud, parseWebhook, parseEchoes, sendWhatsApp, downloadMedia, ycPhoneNumbers, ycWebhooks, ycCreateWebhook, ycTemplates, ycCreateTemplate } from './src/whatsapp.js';
 import { runScenarios } from './src/scenarios.js';
 import { gcalConfig, createGcal, syncPending } from './src/gcal.js';
 import { callAs, userInfo, PERMS, ROLE_PRESETS } from './src/access.js';
@@ -35,6 +35,29 @@ const SECRETS_PATH = path.join(path.dirname(DB_PATH), 'secrets.json');
 const readSecrets = () => { try { return JSON.parse(fs.readFileSync(SECRETS_PATH, 'utf8')); } catch { return {}; } };
 const writeSecrets = o => { fs.writeFileSync(SECRETS_PATH, JSON.stringify(o, null, 2), { mode: 0o600 }); try { fs.chmodSync(SECRETS_PATH, 0o600); } catch {} };
 const SEC = readSecrets();
+// Ejemplos que Meta pide para revisar cada plantilla (no se envían a nadie)
+const EXAMPLES = {
+  eveil_mantenimiento: ['Sofía', '21', 'esmaltado semipermanente', 'el jueves 4 a las 15:00'],
+  eveil_resena: ['Sofía', 'https://g.page/r/eveil/review', 'Con tu próximo turno sumás un sello del Éveil Club'],
+  eveil_consulta: ['Sofía', 'laminado de cejas', 'el jueves 4 a las 15:00'],
+  eveil_ausente: ['Sofía', 'esmaltado semipermanente', 'el jueves 4 a las 15:00'],
+  eveil_recontacto: ['Sofía', 'el lifting de pestañas', 'el jueves 4 a las 15:00'],
+  eveil_recordatorio: ['Sofía', 'mañana a las 15:00', 'esmaltado semipermanente', 'Bianca', 'Av. Dorrego 1711, timbre 61', 'Tu seña ya está acreditada.', '10', 'https://turnos.eveilestudio.ar/c/abc123'],
+  eveil_seguimiento: ['Sofía', 'Queríamos saber cómo te quedó el laminado.'],
+  eveil_consulta2: ['Sofía', 'el laminado de cejas', 'dura entre 6 y 8 semanas y no necesita maquillaje.', 'el jueves 4 a las 15:00'],
+  eveil_consulta3: ['Sofía', 'el lifting de pestañas'],
+  eveil_sena_pendiente: ['Sofía', 'esmaltado semipermanente el jueves 4 a las 15:00', '$ 18.000', 'https://turnos.eveilestudio.ar/turno/abc123'],
+  eveil_turno_liberado: ['Sofía', 'esmaltado semipermanente', 'jueves 4', 'el viernes 5 a las 11:00'],
+  eveil_alerta_equipo: ['Reclamo de Sofía Pérez', 'dice que se le levantó el esmaltado', 'esmaltado semipermanente', 'https://turnos.eveilestudio.ar'],
+  eveil_cuidados: ['Sofía', 'laminado de cejas', 'Evitá mojarlas y maquillarlas durante 24 horas.'],
+  eveil_demora: ['Sofía', 'Bianca', '15'],
+  eveil_recibo: ['Sofía', 'esmaltado semipermanente', 'Pagaste en efectivo con 10% de descuento', '$ 32.400'],
+  eveil_sena_confirmada: ['Sofía', 'esmaltado semipermanente con Bianca', 'el jueves 4 a las 15:00'],
+};
+const TEMPLATE_EXAMPLES = (name, n) => Array.from({ length: n }, (_, i) => (EXAMPLES[name] || [])[i] || 'Sofía');
+// WhatsApp por YCloud: las claves se cargan desde el panel (Configuración → Asistente y WhatsApp) y quedan en secrets.json
+const applyWaSecrets = sec => { if (sec.wa_provider === 'ycloud' && !env.WA_TOKEN) Object.assign(wa, { provider: 'ycloud', apiKey: sec.wa_api_key || '', from: sec.wa_from || '', wabaId: sec.wa_waba || '', webhookSecret: sec.wa_webhook_secret || '', enabled: !!sec.wa_api_key }); };
+applyWaSecrets(SEC);
 const mpCfg = { token: env.MP_ACCESS_TOKEN || SEC.mp_token || '', secret: env.MP_WEBHOOK_SECRET || SEC.mp_secret || '' };
 E.setSetting('mp_live', !!mpCfg.token);
 // Turnos futuros sin recordatorio (por ejemplo los importados de la turnera anterior): se programa el del día anterior. No duplica.
@@ -113,6 +136,7 @@ async function flushOutbox() {
     for (const m of pending) {
       if (E.db.run(`UPDATE messages SET status='enviando' WHERE id=? AND status='pendiente_envio'`, [m.id]).changes !== 1) continue;
       if (!waReady(wa) || !E.settings().wa_live) { E.db.run(`UPDATE messages SET status='simulado' WHERE id=?`, [m.id]); continue; }
+      if (!E.waTestAllowed(m.phone)) { E.db.run(`UPDATE messages SET status='simulado', body=body||? WHERE id=?`, ['\n[modo prueba: no se envió]', m.id]); continue; }
       try {
         const img = m.media_id ? `${E.settings().public_url}/media/${m.media_id}?k=${mediaSig(m.media_id)}` : null;
         const id = await sendWhatsApp(wa, m.phone, m.template ? { template: m.template, params: JSON.parse(m.template_params || '[]'), headerImage: img } : img ? { image: img, caption: m.body } : { body: m.body });
@@ -151,7 +175,7 @@ function tick() { try { const r = E.runJobs(); if (r.length) console.log('[worke
 setInterval(tick, 60_000); tick();
 
 // ---- API del panel: todo pasa por los permisos de src/access.js ----
-const status = () => ({ mode: 'server', mp: { configured: !!mpCfg.token }, arca: { configured: arca.ready, prod: arca.prod }, wa: { configured: waReady(wa), enabled_env: wa.enabled }, ai: { configured: !!ai, model: env.AI_MODEL || 'claude-sonnet-5-5' }, gcal: { enabled: !!gcal, email: gcfg.email }, templates: TEMPLATES });
+const status = () => ({ mode: 'server', mp: { configured: !!mpCfg.token }, arca: { configured: arca.ready, prod: arca.prod }, wa: { configured: waReady(wa), enabled_env: wa.enabled, provider: wa.provider }, ai: { configured: !!ai, model: env.AI_MODEL || 'claude-sonnet-5-5' }, gcal: { enabled: !!gcal, email: gcfg.email }, templates: TEMPLATES });
 
 // ---- usuarios: PIN guardado con scrypt, sesiones de 30 días ----
 const hashPin = pin => { const salt = crypto.randomBytes(16).toString('hex'); return `scrypt$${salt}$${crypto.scryptSync(String(pin), salt, 32).toString('hex')}`; };
@@ -191,6 +215,46 @@ async function rpc(method, args, user) {
   if (admin) {
     if (method === 'importLegacy') return importLegacy(E, args[0].files, { wipe: !!args[0].wipe });
     if (method === 'status') return status();
+    // ---- WhatsApp por YCloud (coexistencia con la app del celular del local) ----
+    if (method === 'waStatus') { const s = readSecrets(); const st = E.settings();
+      return { provider: wa.provider, connected: waReady(wa), number: s.wa_number_info || null, live: !!st.wa_live, test_mode: !!st.wa_test_mode, test_numbers: st.wa_test_numbers || '',
+        echo_pause_min: st.wa_echo_pause_min, webhook: (st.public_url || '') + '/webhook', ai: !!ai, ai_enabled: !!st.ai_enabled, fromEnv: !!env.WA_TOKEN }; }
+    if (method === 'waConnect') {
+      const apiKey = String(args[0]?.apiKey || '').trim(); if (apiKey.length < 20) throw new Error('Pegá la API key de YCloud completa (Developers → API Keys).');
+      const tmp = { provider: 'ycloud', apiKey };
+      const nums = await ycPhoneNumbers(tmp).catch(e => { throw new Error('YCloud no aceptó esa API key: ' + e.message); });
+      if (!nums.length) throw new Error('Esa cuenta de YCloud todavía no tiene un número de WhatsApp conectado. Primero conectá el número del local (paso del QR).');
+      const want = String(E.settings().studio_wa || '').replace(/\D/g, '').slice(-8);
+      const n = nums.find(x => String(x.phoneNumber || '').replace(/\D/g, '').endsWith(want)) || nums[0];
+      const url = (E.settings().public_url || '') + '/webhook'; if (!/^https:\/\//.test(url)) throw new Error('Falta la dirección pública del panel (https).');
+      let secret = null; const hooks = await ycWebhooks(tmp).catch(() => []); const ex = hooks.find(h => h.url === url);
+      if (ex) { secret = ex.secret || null; if (!secret) { const r = await fetch(`https://api.ycloud.com/v2/webhookEndpoints/${encodeURIComponent(ex.id)}`, { headers: { 'X-API-Key': apiKey } }); secret = (await r.json().catch(() => ({}))).secret || null; } }
+      if (!secret) { const h = await ycCreateWebhook(tmp, url); secret = h.secret; }
+      if (!secret) throw new Error('YCloud no devolvió el secreto del aviso de mensajes. Probá de nuevo.');
+      const s = readSecrets(); Object.assign(s, { wa_provider: 'ycloud', wa_api_key: apiKey, wa_from: '+' + String(n.phoneNumber).replace(/\D/g, ''), wa_waba: n.wabaId || '', wa_webhook_secret: secret,
+        wa_number_info: { phone: n.phoneNumber, name: n.verifiedName || n.displayName || '', quality: n.qualityRating || '', status: n.status || '', coexistence: n.isOnBizApp ?? n.coexistence ?? null } });
+      writeSecrets(s); applyWaSecrets(s); E.setSetting('wa_live', true); E.setSetting('wa_test_mode', true);
+      return { ok: true, number: s.wa_number_info };
+    }
+    if (method === 'waDisconnect') { const s = readSecrets(); for (const k of Object.keys(s)) if (k.startsWith('wa_')) delete s[k]; writeSecrets(s);
+      Object.assign(wa, waConfig()); E.setSetting('wa_live', false); return { ok: true }; }
+    if (method === 'waTemplates') {
+      if (wa.provider !== 'ycloud' || !waReady(wa)) return { connected: false, items: Object.keys(TEMPLATES).map(name => ({ name, status: 'sin enviar' })) };
+      const have = await ycTemplates(wa); const by = {}; for (const t of have) if (t.language === wa.templateLang || !by[t.name]) by[t.name] = t;
+      return { connected: true, items: Object.entries(TEMPLATES).map(([name, t]) => ({ name, category: t.category.split(' ')[0], status: by[name]?.status || 'sin enviar', reason: by[name]?.reason || by[name]?.rejectedReason || '' })) };
+    }
+    if (method === 'waSubmitTemplates') {
+      if (wa.provider !== 'ycloud' || !waReady(wa)) throw new Error('Primero conectá WhatsApp con YCloud.');
+      const have = new Set((await ycTemplates(wa)).filter(t => t.language === wa.templateLang).map(t => t.name)); const out = [];
+      for (const [name, t] of Object.entries(TEMPLATES)) {
+        if (have.has(name)) { out.push({ name, status: 'ya enviada' }); continue; }
+        const n = (t.body.match(/\{\{\d+\}\}/g) || []).length;
+        try { await ycCreateTemplate(wa, { name, language: wa.templateLang, category: t.category.split(' ')[0],
+            components: [{ type: 'BODY', text: t.body, ...(n ? { example: { body_text: [TEMPLATE_EXAMPLES(name, n)] } } : {}) }] });
+          out.push({ name, status: 'enviada a revisión' }); } catch (e) { out.push({ name, status: 'error', reason: e.message }); }
+      }
+      return out;
+    }
     if (method === 'mpCredStatus') { const s = readSecrets(); return { configured: !!mpCfg.token, fromEnv: !!env.MP_ACCESS_TOKEN, account: s.mp_account || null, test: /^TEST-/.test(mpCfg.token), webhook: (E.settings().public_url || '') + '/webhook/mercadopago', secret: !!mpCfg.secret }; }
     if (method === 'saveMpCredentials') {
       const { token, secret, remove } = args[0] || {}; const s = readSecrets();
@@ -211,7 +275,7 @@ async function rpc(method, args, user) {
     if (method === 'runScenarios') return runScenarios(clock => createEngine(nodeAdapter(new DatabaseSync(':memory:')), { now: () => clock.v }).init());
     if (method === 'saveSettings') {
       const s = { ...args[0] };
-      if (s.wa_live && !waReady(wa)) throw new Error('Faltan credenciales de WhatsApp en el servidor (WA_ENABLED, WA_TOKEN, WA_PHONE_NUMBER_ID, WA_APP_SECRET, WA_VERIFY_TOKEN)');
+      if (s.wa_live && !waReady(wa)) throw new Error('WhatsApp todavía no está conectado (Configuración → Asistente y WhatsApp → Conectar YCloud)');
       if (s.ai_enabled && !ai) throw new Error('Falta AI_API_KEY en el servidor');
       if (s.mp_enabled && !mpCfg.token) throw new Error('Falta MP_ACCESS_TOKEN (credencial de Mercado Pago) en el servidor');
       delete s.sim_now; delete s.email_live; delete s.mp_live; return E.saveSettings(s);
@@ -271,10 +335,14 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/webhook') {
       const raw = await read(req);
       if (!wa.enabled) return send(res, 200, { ignored: 'WhatsApp deshabilitado' });
-      if (!verifySignature(wa, raw, req.headers['x-hub-signature-256'])) return send(res, 401, { error: 'firma inválida' });
-      send(res, 200, { ok: true }); // Meta espera 200 rápido; se procesa después
-      for (const m of parseWebhook(JSON.parse(raw))) {
-        let media = null; if (m.mediaId) media = await downloadMedia(wa, m.mediaId).catch(e => { console.error('[media]', e.message); return null; });
+      const okSig = wa.provider === 'ycloud' ? verifyYCloud(wa, raw, req.headers['ycloud-signature']) : verifySignature(wa, raw, req.headers['x-hub-signature-256']);
+      if (!okSig) return send(res, 401, { error: 'firma inválida' });
+      send(res, 200, { ok: true }); // responder rápido; se procesa después
+      const body = JSON.parse(raw);
+      for (const m of parseEchoes(body)) { try { E.recordEcho(m.to, m.text, m.waId); } catch (e) { console.error('[eco]', e.message); } }
+      for (const m of parseWebhook(body)) {
+        let media = null; if (m.mediaId) media = await downloadMedia(wa, m.mediaId, m.mediaLink).catch(e => { console.error('[media]', e.message); return null; });
+        if (!E.waTestAllowed(m.from)) { E.recordInbound(m.from, m.text, m.profile, m.waId); continue; } // modo prueba: Alba sólo le contesta a los números de prueba
         await lia.handleInbound(m.from, m.text, m.profile, m.waId, media).catch(e => console.error('[webhook]', e));
       }
       syncCalendars();
