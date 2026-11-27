@@ -20,7 +20,7 @@ const RULES = {
   me: R(null), clock: R(null), listServices: R(null), listCategories: R(null), listAccounts: R(null), publicInfo: R(null), permCatalog: R(null), settings: R(null),
   listPros: R(null, 'filterPros'), getPro: R(null, 'pro0'), comboOf: R(null), prosFor: R(null, 'filterPros'), freeTimes: R(null, 'proObj'), freeDays: R(null, 'proObj'), checkRepeat: R(null, 'proObj'),
   dayView: R(['menu.turnos', 'menu.semana'], 'pro0'), agenda: R(['menu.turnos', 'menu.semana'], 'filterAppts'), agendaRange: R(['menu.turnos', 'menu.semana'], 'filterAppts'),
-  latestBookings: R(['menu.tablero', 'menu.turnos'], 'latest'), apptFull: R(['menu.turnos', 'menu.semana'], 'appt0'), getAppt: R(['menu.turnos', 'menu.semana'], 'appt0'),
+  latestBookings: R(['menu.tablero', 'menu.turnos'], 'latest'), waitingDeposits: R(['menu.tablero', 'menu.turnos'], 'latest'), apptFull: R(['menu.turnos', 'menu.semana'], 'appt0'), getAppt: R(['menu.turnos', 'menu.semana'], 'appt0'),
   bookMulti: R('tur.editar', 'proObj'), bookRepeat: R('tur.editar', 'proObj'), editAppt: R('tur.editar', 'apptObj'), cancelAppt: R('tur.borrar', 'apptObj'), restoreAppt: R('tur.borrar', 'apptObj'),
   setStatus: R(['tur.editar', 'tur.falta'], 'appt0'), addItemPrice: R('tur.editar', 'apptItem'), removeItem: R('tur.editar', 'item0'), setApptNotes: R('tur.editar', 'appt0'),
   manualReminder: R('tur.recordatorio_wa', 'appt0'), deletedAppts: R('tur.ver_eliminados', 'filterAppts'),

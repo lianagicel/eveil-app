@@ -358,8 +358,14 @@ export function extend(E) {
   E.rejectReceipt = ({ id, by = 'staff', reason = '' }) => { run('UPDATE appointments SET receipt_pending=0 WHERE id=?', [id]); E.log(id, by, 'Rechazó comprobante', reason); return { ok: true }; };
 
   // ---------------- últimas reservas (Home) ----------------
-  E.latestBookings = ({ limit = 20, offset = 0, proIds = null } = {}) => all(`SELECT a.id FROM appointments a WHERE a.deleted_at IS NULL ${proIds ? `AND a.pro_id IN (${proIds.map(Number).join(',') || 0})` : ''} ORDER BY COALESCE(a.created_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`, [limit, offset])
+  E.latestBookings = ({ limit = 20, offset = 0, proIds = null, paidOnly = false } = {}) => all(`SELECT a.id FROM appointments a WHERE a.deleted_at IS NULL ${paidOnly ? `AND NOT (a.status='pendiente_sena' AND a.start_min > ${Number(E.now())})` : ''} ${proIds ? `AND a.pro_id IN (${proIds.map(Number).join(',') || 0})` : ''} ORDER BY COALESCE(a.created_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`, [limit, offset])
     .map(r => { const a = E.getAppt(r.id); return { ...a, services: E.apptServices(a), ago_min: a.created_at ? E.now() - a.created_at : null, duration: a.end_min - a.start_min }; });
+  // Reservas sin seña: no son turnos dados todavía. Quedan "en espera" con el horario guardado hasta que paguen o se libere solo.
+  E.waitingDeposits = ({ proIds = null } = {}) => all(`SELECT a.id FROM appointments a WHERE a.deleted_at IS NULL AND a.status='pendiente_sena' AND a.start_min > ? ${proIds ? `AND a.pro_id IN (${proIds.map(Number).join(',') || 0})` : ''} ORDER BY a.created_at DESC, a.id DESC`, [E.now()])
+    .map(r => { const a = E.getAppt(r.id); const j = k => get(`SELECT due_at, status FROM jobs WHERE appointment_id=? AND kind=? ORDER BY id DESC LIMIT 1`, [a.id, k]);
+      const rel = j('sena_vencida'), res = j('sena_rescate');
+      return { ...a, services: E.apptServices(a), ago_min: a.created_at ? E.now() - a.created_at : null, duration: a.end_min - a.start_min,
+        release_at: rel && rel.status === 'programado' ? rel.due_at : null, rescue_at: res ? res.due_at : null, rescue_done: !!res && res.status !== 'programado' }; });
   // Sumar un servicio con su precio (o un extra suelto con precio a mano)
   E.addItemPrice = ({ apptId, serviceId, price = null, by = 'staff' }) => {
     const s = E.getService(serviceId); run('INSERT INTO appointment_items(appointment_id, service_id, price, created_at) VALUES(?,?,?,?)', [apptId, serviceId, price != null && price !== '' ? Number(price) : s.price, E.now()]);
