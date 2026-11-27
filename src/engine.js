@@ -108,21 +108,21 @@ CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY, product_id INTEGER NOT 
 // Plantillas de WhatsApp para fuera de la ventana de 24 h (requieren aprobación de Meta)
 export const TEMPLATES = {
   eveil_mantenimiento: { category: 'UTILITY (Meta puede reclasificarla como MARKETING)', body: '¡Hola, {{1}}! ¿Cómo estás? Ya pasaron {{2}} días de tu {{3}} ✨ Para que te siga quedando impecable, ¿te agendo el mantenimiento? Tengo lugar {{4}}. Contestame y te lo reservo.' },
-  eveil_resena: { category: 'MARKETING', body: '¡Hola, {{1}}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña: {{2}} {{3}}' },
+  eveil_resena: { category: 'MARKETING', body: '¡Hola, {{1}}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {{2}} — {{3}} ¡Gracias por elegirnos!' },
   eveil_consulta: { category: 'MARKETING', body: '¡Hola, {{1}}! ¿Pudiste pensar lo de tu {{2}}? Me queda lugar {{3}}. Si te sirve, contestame y te lo reservo 😊' },
   eveil_ausente: { category: 'UTILITY', body: '¡Hola, {{1}}! Hoy te esperábamos para tu {{2}} y no llegaste, ¿está todo bien? 💛 Si querés lo reprogramamos: tengo lugar {{3}}. Contestame y lo coordinamos.' },
   eveil_recontacto: { category: 'MARKETING', body: '¡Hola, {{1}}! ¿Cómo estás? Te escribo de Éveil porque hace unos días nos consultaste por {{2}} 😊 Esta semana tengo lugar {{3}}. ¿Te guardo alguno?' },
-  eveil_recordatorio: { category: 'UTILITY', body: '¡Hola, {{1}}! Te recuerdo tu turno {{2}} para {{3}} con {{4}} 💛 Estamos en {{5}}. {{6}} Abonando en efectivo tenés {{7}}% de descuento. ¿Me confirmás que venís? Podés hacerlo acá: {{8}}' },
+  eveil_recordatorio: { category: 'UTILITY', body: '¡Hola, {{1}}! Te recuerdo tu turno {{2}} para {{3}} con {{4}} 💛 Estamos en {{5}}. {{6}} Abonando en efectivo tenés {{7}}% de descuento. ¿Me confirmás que venís? Podés hacerlo acá: {{8}} ¡Te esperamos!' },
   eveil_seguimiento: { category: 'UTILITY (Meta puede pedir MARKETING si invita a volver)', body: '¡Hola, {{1}}! Te escribimos de Éveil Estudio 💛 {{2}} Podés respondernos por acá cuando quieras.' },
   eveil_consulta2: { category: 'MARKETING', body: 'Hola, {{1}}. Te dejo un dato sobre {{2}}: {{3}} Esta semana tengo {{4}}. ¿Te guardo alguno?' },
   eveil_consulta3: { category: 'MARKETING', body: 'Hola, {{1}}. Te escribo por última vez por lo de {{2}}, para no molestarte. Cuando quieras coordinar, escribime por acá y te busco un lugar 💛' },
   eveil_sena_pendiente: { category: 'UTILITY', body: 'Hola, {{1}}. Te escribimos del equipo de Éveil: reservaste {{2}} pero todavía no nos llegó la seña de {{3}}. Te guardamos el lugar un rato más. Podés pagarla acá: {{4}} o transferir al alias eveilestudio y mandarnos el comprobante por este chat.' },
-  eveil_turno_liberado: { category: 'UTILITY', body: '{{1}}, como no nos llegó la seña tuvimos que liberar el horario de {{2}} del {{3}}. Si lo querés igual, tengo {{4}}. ¿Te guardo alguno?' },
-  eveil_alerta_equipo: { category: 'UTILITY', body: '⚠️ {{1}} — {{2}}. Servicio: {{3}}. Alba dejó de responder ese chat: escribile vos. Panel: {{4}}' },
-  eveil_cuidados: { category: 'UTILITY', body: '{{1}}, te dejo los cuidados para tu {{2}} 💛 {{3}}' },
+  eveil_turno_liberado: { category: 'UTILITY', body: 'Hola, {{1}}. Como no nos llegó la seña, tuvimos que liberar el horario de {{2}} del {{3}}. Si lo querés igual, tengo {{4}}. ¿Te guardo alguno?' },
+  eveil_alerta_equipo: { category: 'UTILITY', body: '⚠️ {{1}} — {{2}}. Servicio: {{3}}. Alba dejó de responder ese chat: escribile vos. Panel: {{4}} (aviso automático de Éveil)' },
+  eveil_cuidados: { category: 'UTILITY', body: 'Hola, {{1}}. Te dejo los cuidados para tu {{2}} 💛 {{3}} Cualquier duda, escribinos por acá.' },
   eveil_demora: { category: 'UTILITY', body: 'Hola, {{1}}. Te escribo para avisarte que {{2}} viene con unos {{3}} minutos de demora con el turno anterior. Si preferís llegar un poquito más tarde, perfecto. Perdón por el cambio 💛' },
-  eveil_recibo: { category: 'UTILITY', body: '¡Gracias por venir, {{1}}! 💛 Te dejo el detalle de hoy: {{2}}. {{3}}. Total abonado: {{4}}.' },
-  eveil_sena_confirmada: { category: 'UTILITY', body: '¡Recibimos tu seña, {{1}}! 🙌 Tu turno de {{2}} {{3}} ya quedó confirmado. ¡Te esperamos!' },
+  eveil_recibo: { category: 'UTILITY', body: '¡Gracias por venir, {{1}}! 💛 Te dejo el detalle de hoy: {{2}}. {{3}}. Total abonado: {{4}}. ¡Te esperamos pronto!' },
+  eveil_sena_confirmada: { category: 'UTILITY', body: '¡Recibimos tu seña, {{1}}! 🙌 Tu turno de {{2}}, {{3}}, ya quedó confirmado. ¡Te esperamos!' },
 };
 function renderTemplate0(name, params, body = null) { return (body || TEMPLATES[name]?.body || '{{1}}').replace(/\{\{(\d+)\}\}/g, (_, i) => params[i - 1] ?? ''); }
 export function renderTemplate(name, params, body = null) { return renderTemplate0(name, params, body).replace(/,\s*([.!?])/g, '$1').replace(/^\s*,\s*/, '').replace(/\s{2,}/g, ' '); }

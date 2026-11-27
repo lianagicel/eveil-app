@@ -28,7 +28,9 @@ export function extend6(E) {
     const addCol = (t, c, d) => { if (!all(`PRAGMA table_info(${t})`).some(r => r.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${d}`); };
     addCol('clients', 'prefs', "TEXT DEFAULT '{}'"); addCol('services', 'care_text', "TEXT DEFAULT ''"); addCol('appointments', 'late_note', 'TEXT');
     db.exec(`CREATE TABLE IF NOT EXISTS result_photos(id INTEGER PRIMARY KEY, appointment_id INTEGER, client_id INTEGER NOT NULL, pro_id INTEGER, file_id INTEGER NOT NULL, web_ok INTEGER DEFAULT 0, by TEXT, created_at INTEGER);`);
-    for (const [k, v] of Object.entries({ studio_wa: '5491166152770', door_image: null, msg_week_cap: 3, review_after_days: 2, review_hour: '11:30', care_delay_min: 120, care_enabled: true, receipt_wa: true }))
+    addCol('conversations', 'last_staff_echo', 'INTEGER');
+    for (const [k, v] of Object.entries({ studio_wa: '5491166152770', door_image: null, msg_week_cap: 3, review_after_days: 2, review_hour: '11:30', care_delay_min: 120, care_enabled: true, receipt_wa: true,
+      wa_test_mode: true, wa_test_numbers: '', wa_echo_pause_min: 360 }))
       run('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)', [k, JSON.stringify(v)]);
     // la reseña ahora se pide a los 2 días: el texto deja de decir "hoy"
     const rm = get("SELECT value FROM settings WHERE key='review_message'");
@@ -159,5 +161,29 @@ export function extend6(E) {
   E.saveCare = ({ serviceId, text }) => { run('UPDATE services SET care_text=? WHERE id=?', [String(text || '').slice(0, 600), serviceId]); return { ok: true }; };
   E.saveDoorImage = dataUrl => { const id = dataUrl ? E.saveFile({ kind: 'puerta', dataUrl, name: 'puerta' }) : null; E.setSetting('door_image', id); return { ok: true }; };
   void humanSlot;
+
+  // ---- WhatsApp en el celular del local (coexistencia) ----
+  // Lo que una de las chicas responde desde la app queda en la conversación y Alba se calla con esa clienta un rato.
+  const digits = x => String(x || '').replace(/\D/g, '');
+  E.waTestAllowed = phone => { const st = S(); if (!st.wa_test_mode) return true;
+    const list = String(st.wa_test_numbers || '').split(/[,;\s]+/).map(digits).filter(Boolean);
+    const p = digits(phone); return list.some(n => n === p || (n.length >= 8 && p.endsWith(n.slice(-8)))); };
+  E.recordEcho = (phone, text, waId) => {
+    if (waId && get('SELECT 1 FROM messages WHERE wa_id=?', [waId])) return { duplicate: true };
+    const client = E.upsertClientByPhone(phone, {}); const conv = E.convForClient(client.id); const now = E.now();
+    run('INSERT INTO messages(conversation_id, direction, author, body, status, wa_id, created_at) VALUES(?,?,?,?,?,?,?)', [conv.id, 'out', 'equipo (celular)', text, 'enviado', waId || null, now]);
+    const pause = Number(S().wa_echo_pause_min) || 0;
+    run('UPDATE conversations SET last_staff_echo=?, updated_at=? WHERE id=?', [now, now, conv.id]);
+    if (pause > 0) {
+      const c = E.getConv(conv.id);
+      if (!c.paused) run('UPDATE conversations SET paused=1, handoff_reason=?, attention=NULL WHERE id=?', ['Respondió el equipo desde el celular', conv.id]);
+      E.schedule({ kind: 'alba_vuelve', key: `alba_vuelve:${conv.id}:${now}`, client_id: client.id, conversation_id: conv.id, due_at: now + pause });
+    }
+    return { ok: true, conv: conv.id };
+  };
+  E.extraHandlers.alba_vuelve = j => { const c = E.getConv(j.conversation_id); if (!c) return ['omitido', 'sin conversación'];
+    if (!c.paused || c.handoff_reason !== 'Respondió el equipo desde el celular') return ['omitido', 'la conversación quedó en otro estado'];
+    if ((c.last_staff_echo || 0) + (Number(S().wa_echo_pause_min) || 0) > E.now()) return ['omitido', 'el equipo volvió a escribir'];
+    E.resumeConv(c.id); return ['enviado', 'Alba vuelve a responder']; };
   return E;
 }
