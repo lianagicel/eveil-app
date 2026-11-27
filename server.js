@@ -36,7 +36,9 @@ const readSecrets = () => { try { return JSON.parse(fs.readFileSync(SECRETS_PATH
 const writeSecrets = o => { fs.writeFileSync(SECRETS_PATH, JSON.stringify(o, null, 2), { mode: 0o600 }); try { fs.chmodSync(SECRETS_PATH, 0o600); } catch {} };
 const SEC = readSecrets();
 const mpCfg = { token: env.MP_ACCESS_TOKEN || SEC.mp_token || '', secret: env.MP_WEBHOOK_SECRET || SEC.mp_secret || '' };
-E.setSetting('mp_live', !!mpCfg.token); if (!mpCfg.token) E.setSetting('mp_enabled', false); else if (E.db.get("SELECT 1 FROM settings WHERE key='mp_auto_on'") == null) { E.setSetting('mp_enabled', true); E.setSetting('mp_auto_on', true); }
+E.setSetting('mp_live', !!mpCfg.token);
+// Turnos futuros sin recordatorio (por ejemplo los importados de la turnera anterior): se programa el del día anterior. No duplica.
+try { for (const r of E.db.all(`SELECT id FROM appointments WHERE deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') AND start_min > ?`, [E.now()])) E.scheduleReminder(r.id); } catch (e) { console.error('recordatorios', e.message); } if (!mpCfg.token) E.setSetting('mp_enabled', false); else if (E.db.get("SELECT 1 FROM settings WHERE key='mp_auto_on'") == null) { E.setSetting('mp_enabled', true); E.setSetting('mp_auto_on', true); }
 const mpApi = async (pathq, opts = {}) => { const r = await fetch('https://api.mercadopago.com' + pathq, { ...opts, headers: { Authorization: 'Bearer ' + mpCfg.token, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error('Mercado Pago ' + r.status + ': ' + (j.message || '')); return j; };
 async function mpLink(token) {
