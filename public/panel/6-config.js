@@ -82,11 +82,27 @@ VIEWS['config.terminos'] = async () => { const st = await call('settings');
     <label>Texto del botón<input id="k_terms_button" value="${esc(st.terms_button)}"></label><label>Texto completo<textarea id="k_terms_text" rows="22">${esc(st.terms_text)}</textarea></label>${saveBtn(['terms_active', 'terms_button', 'terms_text'])}</section>`; };
 VIEWS['config.textofinal'] = async () => { const st = await call('settings');
   return `<section class="card"><h3>Texto de reserva finalizada</h3><p class="small muted">Lo ve la clienta al terminar de reservar. *texto* = negrita.</p><textarea id="k_final_text" rows="5">${esc(st.final_text)}</textarea>${saveBtn(['final_text'])}</section>`; };
+async function emailBox() {
+  if (!isAdmin()) return '';
+  const m = await API.call('emailCredStatus').catch(() => ({}));
+  const save = on(async () => { await API.call('saveEmailCredentials', { key: v('em_key'), from: v('em_from') }); toast('Mail conectado'); await loadBase(); render(); });
+  const test = on(async () => { const r = await API.call('emailTest', { to: v('em_to') }); toast('Mandé una prueba a ' + r.to); });
+  const off = on(() => confirmBox('¿Desconectar el mail? Dejan de salir los recordatorios y avisos por mail.', 'Desconectar', async () => { await API.call('saveEmailCredentials', { remove: true }); await loadBase(); render(); }));
+  const dom = (m.domains || []).map(d => `${esc(d.name)}: <b>${d.status === 'verified' ? '✓ verificado' : esc(d.status)}</b>`).join(' · ');
+  return `<section class="card" style="background:#fffdf8"><h3>✉️ Mails a las clientas (Resend)</h3>${m.configured
+    ? `<p>🟢 <b>Mail conectado</b> · sale desde <b>${esc(m.from || '')}</b>${dom ? '<br><span class="small">' + dom + '</span>' : ''}</p>
+       <div class="row"><input id="em_to" type="email" placeholder="tu mail para la prueba"><button class="mini" onclick="${test}">Mandar prueba</button><button class="mini ghost" onclick="${off}">Desconectar</button></div>`
+    : `<p>⚪ <b>Sin conectar.</b> Con esto salen solos los mails de reserva, cambios, cancelación y el <b>recordatorio del día anterior</b>.</p>`}
+    ${m.fromEnv ? '' : `<label>${m.configured ? 'Cambiar API key' : 'API key de Resend'}<input id="em_key" type="password" autocomplete="off" placeholder="re_…"></label>
+    <label>Remitente<input id="em_from" value="${esc(m.from || 'Éveil Estudio <turnos@eveilestudio.ar>')}"></label>
+    <div class="row"><button class="primary" onclick="${save}">${m.configured ? 'Guardar' : 'Conectar mail'}</button></div>`}
+    <p class="small muted">La clave queda guardada sólo en el servidor.</p></section>`;
+}
 VIEWS['config.mensajes'] = async () => {
   const st = await call('settings'); const M = st.messages; const k = S.msg || Object.keys(M)[0]; const m = M[k];
   const vars = ['{$MARCA}', '{$SUCURSAL}', '{$CLIENTE_NOMBRE}', '{$TURNO_FECHA}', '{$TURNO_FECHA_DENTRO_DE}', '{$TURNO_DIA}', '{$TURNO_HORA}', '{$TURNO_DIRECCION}', '{$TURNO_MAPA}', '{$TURNO_ZOOM}', '{$AGENDA}', '{$SERVICIOS}', '{$URL_WEB}', '{$URL_CONFIRMA_ASIST}', '{$INDICACIONES}', '{$DESCUENTO_EFECTIVO}'];
   const emails = isAdmin() ? await call('listEmails', 15) : [];
-  return `<div class="toolbar"><h2 class="grow">Mensajes</h2></div>${table('msgs', [['title', 'Mensaje'], ['channel', 'Canal', 'text', x => x.channel === 'email' ? 'Email' : 'WhatsApp'], ['mode', 'Envío', 'text', x => x.mode === 'manual' ? 'Manual (botón)' : x.key === 'recordatorio' ? 'Automático, 1 día antes' : 'Automático'], ['active', 'Activo', 'text', x => x.active ? '✓' : '—']],
+  return `<div class="toolbar"><h2 class="grow">Mensajes</h2></div>${await emailBox()}${table('msgs', [['title', 'Mensaje'], ['channel', 'Canal', 'text', x => x.channel === 'email' ? 'Email' : 'WhatsApp'], ['mode', 'Envío', 'text', x => x.mode === 'manual' ? 'Manual (botón)' : x.key === 'recordatorio' ? 'Automático, 1 día antes' : 'Automático'], ['active', 'Activo', 'text', x => x.active ? '✓' : '—']],
       Object.entries(M).map(([key, x]) => ({ key, ...x })), { search: false, download: false, onRow: x => { S.msg = x.key; render(); } })}
     <section class="card"><h3>${esc(m.title)}</h3><label class="inline"><input id="mg_a" type="checkbox" ${m.active ? 'checked' : ''}> Activo</label>
       ${m.channel === 'email' ? `<label>Asunto<input id="mg_s" value="${esc(m.subject || '')}"></label>` : ''}<label>Texto<textarea id="mg_t" rows="9">${esc(m.text)}</textarea></label>
