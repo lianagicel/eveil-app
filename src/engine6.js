@@ -1,0 +1,163 @@
+// Éveil — experiencia de la clienta: preferencias y foto del resultado, "lo mismo que la última vez" en un toque,
+// calendario y cómo llegar (foto de la puerta), demoras, cuidados después del servicio, reseña a los 2 días,
+// recibo por WhatsApp, fotos de trabajos en la web y un tope de mensajes automáticos por semana.
+import { DAY, absDate, absTime, addDays, toAbs, norm, money, lc, cleanPhone, humanSlot } from './engine.js';
+import { fmtDate, longDay, normAR } from './engine2.js';
+
+// Cuidados para mandar el mismo día, según el servicio
+export const CARE_SEED = [
+  [/lifting/, 'Durante las próximas 24 h no mojes las pestañas, no uses máscara ni duermas boca abajo. Después, un poquito de sérum a la noche ayuda a que dure más.'],
+  [/pelo por pelo/, 'Las primeras 24 h no las mojes ni uses vapor o sauna. Peinalas cada mañana con el cepillito, nada de máscara ni desmaquillantes con aceite, y no las frotes.'],
+  [/laminado|brow ritual|full brows/, 'Durante 24 h no mojes las cejas ni uses maquillaje en la zona. Peinalas hacia arriba cada mañana y a la noche un poquito de aceite o sérum.'],
+  [/tinte/, 'Durante 24 h evitá mojar la zona y los productos con aceite para que el color se fije bien.'],
+  [/perfilado/, 'Hoy evitá maquillaje, sol directo y piletas en la zona. Si se enrojece un poquito, es normal y pasa en unas horas.'],
+  [/kapping|esculpid|soft gel/, 'Usá guantes para limpiar y lavar, no uses las uñas como herramienta y poné aceite de cutículas a la noche. Si alguna se levanta, avisanos y no la tires.'],
+  [/semipermanente/, 'Aceite de cutículas a la noche y guantes para limpiar. No las uses como herramienta ni te las quites: si se levanta alguna, avisanos.'],
+  [/pies/, 'Si te hiciste esmaltado, esperá un ratito antes de ponerte zapatillas cerradas. Crema en los pies a la noche para mantener la hidratación.'],
+  [/tradicional|belleza de manos/, 'El esmalte tradicional tarda en secar del todo: cuidalo las próximas horas. Aceite de cutículas a la noche para que te dure prolijo.'],
+];
+const OPTIONAL = new Set(['broadcast', 'consulta', 'consulta2', 'consulta3', 'maintenance', 'review', 'recontacto']); // los que cuentan para el tope semanal
+const LATE = /\b(llego|llegando|voy|estoy yendo|estoy|vamos)\b.{0,25}\b(tarde|demorad\w*|atrasad\w*)\b|\bme (demoro|demore|atraso|atrase|retraso|retrase)\b|\bllego en \d+|\b\d+ ?(min|minutos) tarde\b|\ben \d+ ?(min|minutos) llego\b/;
+
+export function extend6(E) {
+  const db = E.db, all = (s, p) => db.all(s, p), get = (s, p) => db.get(s, p), run = (s, p) => db.run(s, p);
+  const S = () => E.settings();
+  const init5 = E.init;
+  E.init = () => {
+    init5();
+    const addCol = (t, c, d) => { if (!all(`PRAGMA table_info(${t})`).some(r => r.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${d}`); };
+    addCol('clients', 'prefs', "TEXT DEFAULT '{}'"); addCol('services', 'care_text', "TEXT DEFAULT ''"); addCol('appointments', 'late_note', 'TEXT');
+    db.exec(`CREATE TABLE IF NOT EXISTS result_photos(id INTEGER PRIMARY KEY, appointment_id INTEGER, client_id INTEGER NOT NULL, pro_id INTEGER, file_id INTEGER NOT NULL, web_ok INTEGER DEFAULT 0, by TEXT, created_at INTEGER);`);
+    for (const [k, v] of Object.entries({ studio_wa: '5491166152770', door_image: null, msg_week_cap: 3, review_after_days: 2, review_hour: '11:30', care_delay_min: 120, care_enabled: true, receipt_wa: true }))
+      run('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)', [k, JSON.stringify(v)]);
+    // la reseña ahora se pide a los 2 días: el texto deja de decir "hoy"
+    const rm = get("SELECT value FROM settings WHERE key='review_message'");
+    if (rm && JSON.parse(rm.value).startsWith('¡Gracias por venir hoy')) E.setSetting('review_message', '¡Hola, {nombre}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}');
+    E.ensureCareSeed();
+    return E;
+  };
+  E.ensureCareSeed = () => { if (get("SELECT 1 FROM settings WHERE key='care_seeded'") || !get('SELECT 1 FROM services LIMIT 1')) return;
+    for (const s of all('SELECT id, name FROM services')) { const hit = CARE_SEED.find(([re]) => re.test(norm(s.name))); if (hit) run("UPDATE services SET care_text=? WHERE id=? AND COALESCE(care_text,'')=''", [hit[1], s.id]); }
+    E.setSetting('care_seeded', true); };
+
+  // ======================= Tope de mensajes automáticos =======================
+  // Recordatorios, señas, confirmaciones, recibos y cuidados siempre salen. El resto (comunicados, seguimientos de consultas,
+  // mantenimiento, reseña, recontacto) se corta si esa clienta ya recibió el tope en los últimos 7 días.
+  const send0 = E.sendToConv;
+  E.sendToConv = (convId, o = {}) => {
+    const cap = Number(S().msg_week_cap) || 0;
+    if (cap > 0 && o.author === 'auto' && o.jobId) { const j = get('SELECT kind FROM jobs WHERE id=?', [o.jobId]);
+      if (j && OPTIONAL.has(j.kind)) {
+        const n = get(`SELECT COUNT(*) n FROM messages m JOIN jobs j ON j.id=m.job_id WHERE m.conversation_id=? AND m.direction='out' AND m.created_at>? AND m.status NOT LIKE 'omitido%' AND j.kind IN (${[...OPTIONAL].map(k => `'${k}'`).join(',')})`, [convId, E.now() - 7 * DAY]).n;
+        if (n >= cap) { run('INSERT INTO messages(conversation_id, direction, author, body, status, job_id, created_at) VALUES(?,?,?,?,?,?,?)', [convId, 'out', 'auto', `(No enviado: ya recibió ${n} mensajes automáticos esta semana) ${o.text || ''}`, 'omitido_tope', o.jobId, E.now()]);
+          return { ok: false, reason: 'TOPE_SEMANAL' }; }
+      } }
+    return send0(convId, o);
+  };
+
+  // ======================= Preferencias y foto del resultado =======================
+  const parse = s => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
+  E.clientPrefs = clientId => parse((get('SELECT prefs FROM clients WHERE id=?', [clientId]) || {}).prefs);
+  E.savePrefs = ({ clientId, appointmentId = null, prefs = {}, by = 'staff' }) => {
+    const cid = clientId || (get('SELECT client_id FROM appointments WHERE id=?', [appointmentId]) || {}).client_id; if (!cid) return { ok: false };
+    const keep = ['forma', 'largo', 'color', 'charla', 'bebida', 'notas'], cur = E.clientPrefs(cid);
+    for (const k of keep) if (k in prefs) cur[k] = String(prefs[k] ?? '').slice(0, 300);
+    cur.updated = absDate(E.now()); cur.by = by; run('UPDATE clients SET prefs=? WHERE id=?', [JSON.stringify(cur), cid]); return { ok: true, prefs: cur };
+  };
+  E.addResultPhoto = ({ appointmentId, dataUrl, web_ok = false, by = 'staff' }) => {
+    const a = E.getAppt(appointmentId); if (!a || !/^data:image\//.test(dataUrl || '')) return { ok: false };
+    const fid = E.saveFile({ kind: 'resultado', dataUrl, name: 'resultado' }); run('UPDATE files SET appointment_id=? WHERE id=?', [a.id, fid]);
+    const id = run('INSERT INTO result_photos(appointment_id, client_id, pro_id, file_id, web_ok, by, created_at) VALUES(?,?,?,?,?,?,?)', [a.id, a.client_id, a.pro_id, fid, web_ok ? 1 : 0, by, E.now()]).lastId;
+    E.log(a.id, by, 'Sumó la foto del resultado', web_ok ? 'se puede mostrar en la web' : ''); return { ok: true, id };
+  };
+  E.resultPhotos = clientId => all(`SELECT r.*, p.name pro_name, a.date FROM result_photos r LEFT JOIN professionals p ON p.id=r.pro_id LEFT JOIN appointments a ON a.id=r.appointment_id WHERE r.client_id=? ORDER BY r.id DESC LIMIT 24`, [clientId])
+    .map(r => ({ ...r, fecha: r.date ? fmtDate(r.date) : fmtDate(absDate(r.created_at)), servicio: r.appointment_id ? E.apptServices(E.getAppt(r.appointment_id)).map(s => s.name).join(' + ') : '' }));
+  E.deleteResultPhoto = id => { run('DELETE FROM result_photos WHERE id=?', [id]); return { ok: true }; };
+  E.photoData = fileId => { const f = get('SELECT data FROM files WHERE id=?', [fileId]); return f ? f.data : null; };
+  // La última visita (para "lo mismo que la última vez")
+  E.lastVisit = clientId => { const r = get(`SELECT id FROM appointments WHERE client_id=? AND status='realizado' AND deleted_at IS NULL ORDER BY start_min DESC LIMIT 1`, [clientId]); if (!r) return null;
+    const a = E.getAppt(r.id), ph = get('SELECT file_id FROM result_photos WHERE appointment_id=? ORDER BY id DESC LIMIT 1', [a.id]);
+    return { appointment_id: a.id, fecha: fmtDate(a.date), servicios: E.apptServices(a).map(s => ({ id: s.service_id, nombre: s.name })), profesional: a.pro_name, pro_id: a.pro_id, preferencias: E.clientPrefs(clientId), tiene_foto: !!ph }; };
+  // Lo que ve la profesional antes del turno
+  const full0 = E.apptFull;
+  E.apptFull = id => { const a = full0(id); if (!a) return a; const ph = E.resultPhotos(a.client_id);
+    return { ...a, prefs: E.clientPrefs(a.client_id), photos: ph.slice(0, 6).map(p => ({ id: p.id, file_id: p.file_id, fecha: p.fecha, servicio: p.servicio, pro: p.pro_name, web_ok: p.web_ok, this_appt: p.appointment_id === a.id })) }; };
+
+  // ======================= Web: repetir en un toque, fotos de trabajos, calendario =======================
+  E.publicRepeat = ({ phone, birthdate }) => {
+    const c = get('SELECT * FROM clients WHERE phone=?', [normAR(cleanPhone(phone))]); if (!c || !c.birthdate || c.birthdate !== birthdate) return { ok: false, reason: 'NO_COINCIDE' };
+    const lv = E.lastVisit(c.id); if (!lv) return { ok: false, reason: 'SIN_VISITAS', first_name: c.first_name };
+    const ids = lv.servicios.map(s => s.id).filter(id => (E.getService(id) || {}).active);
+    if (!ids.length || !E.prosFor(ids).some(p => p.id === lv.pro_id)) return { ok: false, reason: 'NO_DISPONIBLE', first_name: c.first_name };
+    const slots = []; for (const d of E.publicDays({ proId: lv.pro_id, serviceIds: ids })) { const t = E.publicTimes({ proId: lv.pro_id, serviceIds: ids, date: d.date }); if (t.length) slots.push({ date: d.date, time: t[0], label: `${longDay(d.date)} a las ${t[0]}` }); if (slots.length >= 2) break; }
+    const svc = ids.map(id => E.getService(id)), total = svc.reduce((t, s) => t + s.price, 0);
+    return { ok: true, first_name: c.first_name, last_name: c.last_name, phone: c.phone, birthdate: c.birthdate, email: c.email || '', service_ids: ids, services: svc.map(s => s.name), total, cash_total: E.cashPrice(total),
+      pro: { id: lv.pro_id, name: lv.profesional }, last: lv.fecha, slots };
+  };
+  const pros0 = E.publicPros;
+  E.publicPros = serviceIds => pros0(serviceIds).map(p => ({ ...p, portfolio: all('SELECT file_id FROM result_photos WHERE pro_id=? AND web_ok=1 ORDER BY id DESC LIMIT 6', [p.id]).map(r => E.photoData(r.file_id)).filter(Boolean) }));
+  const info0 = E.publicInfo;
+  E.publicInfo = () => { const st = S(), i = info0();
+    return { ...i, door_image: st.door_image ? E.photoData(st.door_image) : null, whatsapp_link: 'https://wa.me/' + (st.studio_wa || '5491166152770'),
+      help_link: `https://wa.me/${st.studio_wa || '5491166152770'}?text=${encodeURIComponent('Hola! Vengo de la web y no sé qué servicio elegir, ¿me ayudan?')}` }; };
+  // Agregar al calendario y cómo llegar
+  E.calLinks = a => { const st = S(), z = n => String(n).padStart(2, '0'), stamp = abs => `${absDate(abs).replace(/-/g, '')}T${absTime(abs).replace(':', '')}00`;
+    const svcs = E.apptServices(a).map(s => s.name).join(' + '), text = `Éveil · ${svcs}`, det = `Con ${a.pro_name}. Timbre 61. Para ver, reprogramar o cancelar: ${st.public_url}/turno/${a.token || ''}`;
+    void z; return { google: `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(text)}&dates=${stamp(a.start_min)}/${stamp(a.end_min)}&ctz=America/Argentina/Buenos_Aires&details=${encodeURIComponent(det)}&location=${encodeURIComponent(st.address_full || st.address)}`,
+      ics: 'data:text/calendar;charset=utf-8,' + encodeURIComponent(['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Eveil//Turnos//ES', 'BEGIN:VEVENT', `UID:eveil-${a.id}@eveilestudio.ar`, `DTSTART;TZID=America/Argentina/Buenos_Aires:${stamp(a.start_min)}`, `DTEND;TZID=America/Argentina/Buenos_Aires:${stamp(a.end_min)}`, `SUMMARY:${text}`, `LOCATION:${(st.address_full || st.address || '').replace(/,/g, '\\,')}`, `DESCRIPTION:${det.replace(/,/g, '\\,')}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n')),
+      maps: st.map_url || `https://maps.google.com/?q=${encodeURIComponent(st.address_full || st.address || '')}` }; };
+  const appt0 = E.publicAppt;
+  E.publicAppt = token => { const p = appt0(token); if (!p) return p; const a = E.getAppt(p.id); return { ...p, cal: E.calLinks(a), first_visit: !get(`SELECT 1 FROM appointments WHERE client_id=? AND status='realizado' AND id<>? LIMIT 1`, [a.client_id, a.id]) }; };
+  const book0 = E.publicBook;
+  E.publicBook = args => { const r = book0(args); if (!r.ok) return r; const a = E.getAppt(r.id); return { ...r, cal: E.calLinks(a) }; };
+
+  // ======================= Demoras =======================
+  // La clienta avisa que llega tarde: Alba le contesta y le deja el aviso a la profesional en la agenda
+  E.todayAppt = clientId => { const now = E.now(); const r = get(`SELECT id FROM appointments WHERE client_id=? AND date=? AND status IN ('pendiente_sena','confirmado') AND deleted_at IS NULL AND start_min>=? AND start_min<=? ORDER BY start_min LIMIT 1`, [clientId, absDate(now), now - 60, now + 180]); return r ? E.getAppt(r.id) : null; };
+  E.detectLate = text => { const t = norm(text); if (!LATE.test(t)) return null; const m = /(\d{1,2})\s?(min|minutos)?/.exec(t); return { minutes: m ? Number(m[1]) : null }; };
+  E.clientLate = ({ convId, text, minutes = null }) => { const conv = E.getConv(convId), a = E.todayAppt(conv.client_id); if (!a) return { ok: false };
+    const note = `${absTime(E.now())}: avisó que llega${minutes ? ` ${minutes} min` : ''} tarde`; run('UPDATE appointments SET late_note=? WHERE id=?', [note, a.id]); E.log(a.id, 'Clienta (WhatsApp)', 'Avisó demora', `"${String(text).slice(0, 120)}"`);
+    return { ok: true, pro: a.pro_name, time: a.time, first_name: (E.getClient(conv.client_id) || {}).first_name }; };
+  // La profesional viene atrasada: Alba le avisa a la clienta antes de que llegue
+  E.proDelay = ({ id, minutes = 15, by = 'staff' }) => { const a = E.getAppt(id); if (!a || !['pendiente_sena', 'confirmado'].includes(a.status)) return { ok: false };
+    const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]), conv = E.convForClient(c.id), m = Math.max(5, Math.round(Number(minutes) || 15));
+    const text = `Hola${c.first_name ? ', ' + c.first_name : ''}. Te escribo para avisarte que ${a.pro_name} viene con unos ${m} minutos de demora con el turno anterior. Si preferís llegar un poquito más tarde, perfecto. Perdón por el cambio 💛`;
+    E.log(a.id, by, 'Avisó demora a la clienta', m + ' min'); return E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_demora', params: [c.first_name || '', a.pro_name, String(m)] }); };
+
+  // ======================= Después del servicio: cuidados, reseña a los 2 días y recibo =======================
+  const complete0 = E.completeAppt;
+  E.completeAppt = (id, notes) => { E.ensureCareSeed(); const r = complete0(id, notes); if (r && r.ok === false) return r; const a = E.getAppt(id), st = S();
+    if (st.care_enabled && E.apptServices(a).some(s => (E.getService(s.service_id) || {}).care_text)) E.schedule({ kind: 'cuidados', key: `cuidados:${a.id}`, client_id: a.client_id, appointment_id: a.id, due_at: E.outOfQuiet(E.now() + (st.care_delay_min || 0)) });
+    const due = E.outOfQuiet(toAbs(addDays(absDate(E.now()), st.review_after_days ?? 2), st.review_hour || '11:30'));
+    run(`UPDATE jobs SET due_at=? WHERE kind='review' AND status='programado' AND dedupe_key=?`, [due, `review:${a.client_id}:${a.date}`]);
+    return r; };
+  E.extraHandlers.cuidados = j => { const a = E.getAppt(j.appointment_id); if (!a || a.status !== 'realizado') return ['omitido', 'el turno no quedó realizado'];
+    const care = [...new Set(E.apptServices(a).map(s => (E.getService(s.service_id) || {}).care_text).filter(Boolean))].join(' ');
+    if (!care) return ['omitido', 'sin cuidados cargados']; const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]), conv = E.convForClient(c.id);
+    const svc = E.apptServices(a).map(s => lc(s.name)).join(' + ');
+    const r = E.sendToConv(conv.id, { text: `${c.first_name ? c.first_name + ', te' : 'Te'} dejo los cuidados para tu ${svc} 💛 ${care}`, author: 'auto', template: 'eveil_cuidados', params: [c.first_name || '', svc, care], jobId: j.id });
+    return [r.ok ? 'enviado' : 'omitido', r.ok ? 'cuidados' : r.reason]; };
+  // si hubo un reclamo, no se pide reseña
+  E.extraHandlers.review = j => { if (get(`SELECT 1 FROM complaints WHERE client_id=? AND created_at>?`, [j.client_id, E.now() - 30 * DAY])) return ['omitido', 'tuvo un reclamo: primero se resuelve'];
+    return E.coreHandlers.review(j); };
+  // recibo después de cobrar el saldo en el local
+  const scheduleReceipt = apptId => { if (!S().receipt_wa) return; const a = E.getAppt(apptId); if (!a) return;
+    // se manda si se cobró en el local: hubo un pago del saldo, o quedó todo pagado el mismo día del turno
+    if (!get(`SELECT 1 FROM payments WHERE appointment_id=? AND kind='saldo'`, [apptId]) && !(a.date === absDate(E.now()) && (a.balance_cash === 0 || a.balance === 0) && a.paid > 0)) return;
+    E.schedule({ kind: 'recibo', key: `recibo:${apptId}`, client_id: a.client_id, appointment_id: apptId, due_at: E.now() + 10 }); };
+  const cobro0 = E.addCobro; E.addCobro = args => { const r = cobro0(args); try { scheduleReceipt(args.appointment_id); } catch { } return r; };
+  const checkout0 = E.checkout; E.checkout = args => { const r = checkout0(args); try { scheduleReceipt(args.id); } catch { } return r; };
+  E.extraHandlers.recibo = j => { const a = E.getAppt(j.appointment_id); if (!a) return ['omitido', 'no existe'];
+    const pays = all(`SELECT * FROM payments WHERE appointment_id=? AND kind IN ('sena','saldo','gift') ORDER BY id`, [a.id]); if (!pays.length) return ['omitido', 'sin pagos'];
+    const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]), conv = E.convForClient(c.id), svc = E.apptServices(a).map(s => s.name).join(' + ');
+    const det = pays.map(p => `${p.kind === 'sena' ? 'Seña' : p.kind === 'gift' ? 'Gift card' : 'Pago'} ${E.accountName ? E.accountName(p.method).toLowerCase() : p.method}: ${money(p.amount)}`).join(' · ');
+    const total = pays.reduce((t, p) => t + p.amount, 0);
+    const r = E.sendToConv(conv.id, { text: `¡Gracias por venir${c.first_name ? ', ' + c.first_name : ''}! 💛 Te dejo el detalle de hoy: ${svc} (${fmtDate(a.date)}, con ${a.pro_name}). ${det}. Total abonado: ${money(total)}.`, author: 'auto', template: 'eveil_recibo', params: [c.first_name || '', svc, det, money(total)], jobId: j.id });
+    return [r.ok ? 'enviado' : 'omitido', r.ok ? 'recibo' : r.reason]; };
+  E.lateToday = () => all(`SELECT id FROM appointments WHERE date=? AND late_note IS NOT NULL AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado')`, [absDate(E.now())]).map(r => E.getAppt(r.id));
+  E.careTexts = () => (E.ensureCareSeed(), all("SELECT id, category, name, COALESCE(care_text,'') care_text FROM services WHERE active=1 ORDER BY category, sort, name"));
+  E.saveCare = ({ serviceId, text }) => { run('UPDATE services SET care_text=? WHERE id=?', [String(text || '').slice(0, 600), serviceId]); return { ok: true }; };
+  E.saveDoorImage = dataUrl => { const id = dataUrl ? E.saveFile({ kind: 'puerta', dataUrl, name: 'puerta' }) : null; E.setSetting('door_image', id); return { ok: true }; };
+  void humanSlot;
+  return E;
+}

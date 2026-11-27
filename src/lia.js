@@ -1,0 +1,365 @@
+// Lia — recepcionista automática de Éveil.
+// La conversación la maneja la IA (o el agente local de reglas si la IA está apagada);
+// precios, horarios, reservas y estados SIEMPRE salen de las funciones del motor.
+import { norm, money, prettySlot, prettyDate, absDate, addDays, weekday, WD, dayNum, lc, humanDur } from './engine.js';
+// Elige una variante distinta según la conversación, para no repetir siempre la misma frase
+const pick = (arr, seed) => arr[Math.abs(seed) % arr.length];
+
+const HANDOFF = /(hablar con (alguien|una persona|un humano|recepcion|la duena|liana|lia\b)|una persona real|humano|atencion al cliente|reclamo|queja|me quedo mal|se me (salio|salieron|levanto|levantaron|rompio|rompieron)|alergia|irritacion|me ardio|reembolso|devolucion|devuelvan|estoy embarazada|precio especial|factura a|quiero cancelar mi turno|reprogramar|cambiar mi turno|mover mi turno)/;
+const OPTOUT = /(no me escrib|no me mand|no me contact|dar(me)? de baja|dame de baja|no quiero (recibir|mensajes|que me escriban)|\bstop\b|basta de mensajes)/;
+const THINK = /(lo (voy a )?pens|lo pienso|despues te (aviso|digo|confirmo)|te aviso|veo y te (digo|aviso)|lo consulto|lo veo|mas adelante)/;
+const GREET = /^(hola|buenas|buen dia|buenas tardes|buenas noches|holi|hey|que tal)\b/;
+const PAID = /(comprobante|transferi|te (pase|mande) la sena|ya (pague|sene|transferi)|pague la sena|ahi va la sena)/;
+
+export function matchService(E, text) {
+  const t = ' ' + norm(text) + ' ';
+  let best = [], bestLen = 0;
+  for (const s of E.listServices()) {
+    for (const a of (s.aliases + ',' + s.name).split(',').map(norm).filter(Boolean)) {
+      if (t.includes(' ' + a + ' ') || t.includes(' ' + a + 's ') || t.includes(' ' + a + '?') || t.includes(' ' + a + ',') || t.includes(' ' + a + '.')) {
+        if (a.length > bestLen) { best = [s]; bestLen = a.length; } else if (a.length === bestLen && !best.includes(s)) best.push(s);
+      }
+    }
+  }
+  if (/\bnail art\b|\bdiseno|\bdibujo/.test(t) && !best.some(s => s.nail_art_level)) {
+    const lvl = /avanzad|complej|3d|full|mucho detalle/.test(t) ? 3 : /medio|intermedi/.test(t) ? 2 : 1;
+    const s = E.listServices().find(x => x.nail_art_level === lvl); if (s) return s;
+  }
+  if (best.length > 1) { const wantFeet = /\bpies?\b|\bpedi/.test(t); return best.find(s => s.category === (wantFeet ? 'pies' : 'manos')) || best[0]; }
+  return best[0] || null;
+}
+export function matchPro(E, text) {
+  const t = norm(text);
+  for (const p of E.listPros()) if (new RegExp('\\b' + norm(p.name) + '\\b').test(t)) return p;
+  if (/\bcon lia\b/.test(t)) return E.listPros().find(p => p.is_owner) || null;
+  return null;
+}
+export function parseDate(text, today) {
+  const t = norm(text);
+  if (/\bhoy\b/.test(t)) return { date: today };
+  if (/pasado manana/.test(t)) return { date: addDays(today, 2) };
+  if (/(^|[^a]\s|^)manana\b/.test(t) && !/(la|por la|a la) manana/.test(t)) return { date: addDays(today, 1) };
+  const m = t.match(/\b(\d{1,2})[\/-](\d{1,2})\b/);
+  if (m) { const y = Number(today.slice(0, 4)); let d = `${y}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; if (d < today) d = `${y + 1}${d.slice(4)}`; return { date: d }; }
+  const names = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+  for (let i = 0; i < 7; i++) if (new RegExp('\\b' + names[i] + '\\b').test(t)) { let d = today; while (weekday(d) !== i) d = addDays(d, 1); return { date: d }; }
+  if (/semana que viene|proxima semana/.test(t)) { let d = addDays(today, 1); while (weekday(d) !== 1) d = addDays(d, 1); return { fromDate: d }; }
+  return null;
+}
+export function parsePart(text) { const t = norm(text); if (/(la|por la|a la) tarde|tardecita/.test(t)) return 'tarde'; if (/(la|por la|a la) manana|temprano/.test(t)) return 'manana'; return null; }
+export function parseChoice(text, offered) {
+  if (!offered || !offered.length) return null;
+  const t = norm(text);
+  if (/^(el |la |opcion )?(1|uno|primer[oa]?|la primera|el primero)\b/.test(t) || /\b(la primera|el primero|opcion 1)\b/.test(t)) return offered[0];
+  if (offered[1] && (/^(el |la |opcion )?(2|dos|segund[oa])\b/.test(t) || /\b(la segunda|el segundo|opcion 2)\b/.test(t))) return offered[1];
+  const tm = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(hs|h|horas)?\b/g);
+  if (tm) for (const raw of tm) {
+    const m = raw.match(/(\d{1,2})(?:[:.](\d{2}))?/); const hh = Number(m[1]), mm = Number(m[2] || 0);
+    if (hh < 7 || hh > 22) continue;
+    const hits = offered.filter(s => s.time === `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
+    if (hits.length === 1) return hits[0];
+  }
+  for (const s of offered) if (new RegExp('\\b' + norm(WD[weekday(s.date)]) + '\\b').test(t) && offered.filter(o => weekday(o.date) === weekday(s.date)).length === 1) return s;
+  if (offered.length === 1 && /^(si|dale|perfecto|ok|okay|genial|buenisimo|me sirve|ese|reservalo|va)\b/.test(t)) return offered[0];
+  return null;
+}
+export function parseName(text) {
+  const raw = String(text).replace(/^(hola[,! ]*)?(soy|me llamo|mi nombre es|es)\s+/i, '').replace(/[.,!]+$/g, '').trim();
+  const w = raw.split(/\s+/).filter(Boolean);
+  if (w.length < 2 || w.length > 4 || !w.every(x => /^[a-záéíóúñü'-]+$/i.test(x))) return null;
+  const cap = x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase();
+  return { first_name: cap(w[0]), last_name: w.slice(1).map(cap).join(' ') };
+}
+
+// ---------- Herramientas: lo único que Lia puede hacer sobre la app ----------
+export function makeTools(E, convId) {
+  const conv = () => E.getConv(convId);
+  const client = () => E.getClient(conv().client_id);
+  const setState = patch => E.saveState(convId, { ...conv().state, ...patch });
+  const T = {
+    catalogo(texto) {
+      const S = E.settings();
+      const list = texto ? [matchService(E, texto)].filter(Boolean) : E.listServices();
+      return list.map(s => ({ servicio_id: s.id, nombre: s.name, categoria: s.category, descripcion: s.description || '', precio: s.price, precio_efectivo: Math.round(s.price * (100 - S.cash_discount) / 100), duracion_min: s.duration }));
+    },
+    horarios({ servicio_id, profesional = null, fecha = null, desde = null, momento = null }) {
+      const svc = E.getService(servicio_id); if (!svc) return { error: 'Servicio inexistente' };
+      const pro = profesional ? E.proByName(profesional) : null;
+      if (profesional && !pro) return { error: 'No existe esa profesional' };
+      let r = E.offerSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, date: fecha, fromDate: desde, part: momento });
+      let ese_dia_sin_lugar = false;
+      if (!r.slots.length && fecha && r.reason !== 'PRO_CANT') { ese_dia_sin_lugar = true; r = E.offerSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, fromDate: fecha, part: momento }); }
+      setState({ serviceId: svc.id, proId: pro?.id || null, offered: r.slots, thinking: false });
+      if (r.slots.length) E.markIntent(convId);
+      return { servicio: svc.name, motivo: r.reason, profesionales_que_lo_hacen: r.capable, ese_dia_sin_lugar,
+        opciones: r.slots.map((s, i) => ({ opcion: i + 1, profesional: s.proName, cuando: E.slotLabel(s.start) })) };
+    },
+    reservar(opcion) {
+      const st = conv().state; const slot = (st.offered || [])[Number(opcion) - 1];
+      if (!slot) return { ok: false, error: 'Esa opción no existe: primero buscá horarios' };
+      const c = client();
+      if (!c.first_name || !c.last_name) { setState({ awaitingName: true, pendingSlot: slot }); return { ok: false, error: 'FALTA_NOMBRE_Y_APELLIDO' }; }
+      const r = E.book({ clientId: c.id, serviceId: slot.serviceId, proId: slot.proId, start: slot.start, source: 'lia' });
+      if (!r.ok) return { ok: false, error: r.reason === 'SLOT_TAKEN' ? 'HORARIO_RECIEN_OCUPADO' : r.reason };
+      setState({ offered: [], pendingSlot: null, awaitingName: false, thinking: false }); E.clearIntent(convId);
+      const a = r.appointment, S = E.settings();
+      return { ok: true, estado: a.status, servicio: a.service_name, profesional: a.pro_name, cuando: E.slotLabel(a.start_min), sena: a.deposit_amount, sena_pagada: !!a.deposit_paid, alias: S.bank_alias, titular: S.bank_holder };
+    },
+    guardarNombre(first_name, last_name) { E.updateClient({ id: conv().client_id, first_name, last_name }); setState({ awaitingName: false }); return { ok: true }; },
+    infoEstudio() { const S = E.settings(); return { direccion: S.address, horario: S.studio_hours_text, sena: `${S.deposit_percent}% por transferencia al alias ${S.bank_alias} (a nombre de ${S.bank_holder})`, descuento_efectivo: `${S.cash_discount}%`, politicas_y_cuidados: S.kb_text }; },
+    ficha() { const c = client(); return { nombre: c.first_name, apellido: c.last_name, etiquetas: c.tags, visitas: c.visits, club: { miembro: c.club.member, sellos: c.club.available, meta: c.club.needed }, observaciones_internas: E.listNotes(c.id).slice(0, 6).map(n => n.date + ': ' + n.text) }; },
+    derivar(motivo) { E.handoff(convId, motivo); return { ok: true }; },
+    baja() { E.optOut(conv().client_id); E.cancelConsulta(convId, 'pidió que no la contacten'); return { ok: true }; },
+    club(accion) { const id = conv().client_id; if (accion === 'sumarme') E.updateClient({ id, club_member: 1 }); setState({ clubInvite: false }); return E.clubStatus(id); },
+  };
+  return T;
+}
+
+// ---------- Agente local (sin IA externa) ----------
+function localAgent(E, convId, text) {
+  const T = makeTools(E, convId); const S = E.settings();
+  const conv = E.getConv(convId); const st = conv.state; let c = E.getClient(conv.client_id);
+  const t = norm(text); const today = absDate(E.now());
+  const first = () => E.getClient(conv.client_id).first_name || '';
+  const save = patch => E.saveState(convId, { ...E.getConv(convId).state, ...patch });
+  const seed = convId + E.messages(convId).length;
+  const asist = (S.assistant_name || '').trim();
+
+  const bookText = r => {
+    if (r.ok) return r.estado === 'pendiente_sena'
+      ? `¡Listo, ${first()}! 🙌 Te agendé el turno de ${lc(r.servicio)} con ${r.profesional} ${r.cuando}.\n\nPor ahora queda pendiente de seña: para confirmarlo solo falta la seña de ${money(r.sena)} (el ${S.deposit_percent}%). Te dejo los datos:\nAlias: *${r.alias}*\nA nombre de: ${r.titular}\n\nCuando la hagas, mandame el comprobante por acá y queda confirmado ✨`
+      : `¡Listo, ${first()}! 🙌 Tu turno de ${lc(r.servicio)} con ${r.profesional} ${r.cuando} ya quedó confirmado. ¡Te esperamos!`;
+    if (r.error === 'FALTA_NOMBRE_Y_APELLIDO') return pick(['¡Genial! ¿Me pasás tu nombre y apellido así lo dejo agendado?', '¡Perfecto! 🙌 ¿A nombre de quién lo agendo? Pasame nombre y apellido porfa'], seed);
+    if (r.error === 'HORARIO_RECIEN_OCUPADO') { const h = T.horarios({ servicio_id: E.getConv(convId).state.serviceId }); return 'Uy, justo me ganaron ese horario 😅 ' + (h.opciones.length ? `Tengo ${list(h)}, ¿alguno te queda bien?` : '¿Qué otro día te vendría bien?'); }
+    return 'Uy, no pude agendar ese horario 😕 ¿Probamos con otro?';
+  };
+  const list = () => E.slotsText(E.getConv(convId).state.offered || []);
+  const offer = (svcId, q = {}) => {
+    const h = T.horarios({ servicio_id: svcId, ...q });
+    if (h.motivo === 'PRO_CANT') { save({ proId: null }); const quienes = h.profesionales_que_lo_hacen; return `${q.profesional} no hace ${h.servicio}, pero ${quienes.join(' y ')} ${quienes.length > 1 ? 'lo hacen' : 'lo hace'} muy bien. ¿Te busco un lugar con ${quienes.length > 1 ? 'alguna de ellas' : 'ella'}?`; }
+    if (h.opciones.length) return h.ese_dia_sin_lugar ? `Ese día ya no me queda lugar 😕 Lo más cercano que tengo es ${list(h)}. ¿Te sirve?` : pick([`Tengo ${list(h)}. ¿Alguno te sirve?`, `Te puedo ofrecer ${list(h)}. ¿Cuál te queda mejor?`, `Me queda ${list(h)}. ¿Te reservo alguno?`], seed);
+    if (q.profesional) return `${q.profesional} no tiene lugar ${q.fecha ? 'ese día' : 'en los próximos días'} 😕 ¿Probamos otro día con ella, o te paso opciones con otra de las chicas?`;
+    if (q.momento) return `Por la ${q.momento === 'manana' ? 'mañana' : 'tarde'} ya no me queda lugar 😕 ¿Te podría servir en otro horario?`;
+    T.derivar(`Sin disponibilidad para ${h.servicio}`);
+    return 'Uf, las próximas dos semanas están completas 😕 Le paso tu consulta a las chicas para ver cómo te hacemos un lugar.';
+  };
+
+  if (/\b(lo mismo|lo de siempre|como la ultima vez|igual que la ultima|repetir (el|mi) (turno|servicio))\b/.test(t) && E.lastVisit) {
+    const lv = E.lastVisit(conv.client_id);
+    if (lv) { const sv = lv.servicios[0]; save({ serviceId: sv.id, proId: lv.pro_id });
+      const h = T.horarios({ servicio_id: sv.id, profesional: lv.profesional });
+      if (h.opciones && h.opciones.length) return `¡Dale${first() ? ', ' + first() : ''}! ${sv.nombre} con ${lv.profesional}, como la última vez. Tengo ${list(h)}. ¿Cuál te queda mejor?`; }
+  }
+  if (HANDOFF.test(t)) { T.derivar(`Derivada automáticamente: "${text}"`); return 'Dale, ya le paso tu mensaje a una de las chicas y te responde por acá en un ratito 💛'; }
+  if (OPTOUT.test(t)) { T.baja(); return 'Listo, no te mandamos más avisos ni recordatorios. Cuando quieras volver, escribinos y te hacemos un lugar 💛'; }
+
+  if (st.awaitingName && !matchService(E, text)) {
+    const nm = parseName(text);
+    if (!nm) return 'Me faltaría tu nombre y apellido 🙏';
+    T.guardarNombre(nm.first_name, nm.last_name);
+    if (st.pendingSlot) { const idx = (st.offered || []).findIndex(s => s.start === st.pendingSlot.start && s.proId === st.pendingSlot.proId); return bookText(T.reservar(idx + 1)); }
+    return `¡Gracias, ${nm.first_name}! 💛`;
+  }
+  if (PAID.test(t)) { E.setAttention(convId, 'Revisar comprobante de seña'); return '¡Gracias! Ya le paso el comprobante a las chicas para que lo chequeen, y te confirmo el turno por acá ✨'; }
+  if (/\bsumarme\b|me sumo|quiero sumarme/.test(t) || (st.clubInvite && /^(si|dale|quiero|me sumo)\b/.test(t))) {
+    const r = T.club('sumarme'); return `¡Listo, ya sos parte del Éveil Club! ✨ Desde tu próxima visita vas sumando sellos, y al ${r.needed}° te llevás un premio 🎁`;
+  }
+  if (/\bsellos?\b|\bclub\b/.test(t)) {
+    const r = E.clubStatus(conv.client_id);
+    if (!r.member) return 'Todavía no estás en el Éveil Club 😊 Es nuestra tarjeta de sellos: sumás uno por visita y al quinto te llevás un premio 🎁 ¿Te sumo? Contestame "me sumo" y listo.';
+    return `Llevás ${r.available} de ${r.needed} sellos en tu tarjeta del Éveil Club ✨` + (r.can_redeem ? ` ¡Ya tenés tu premio! Podés elegir ${r.options.map(o => o.name.toLowerCase()).join(', o ')}. Avisale a las chicas en tu próximo turno 🎁` : '');
+  }
+  if (THINK.test(t)) { save({ thinking: true }); if (!S.followup_after_think) E.cancelConsulta(convId, 'dijo que lo iba a pensar'); return 'Obvio, pensalo tranqui 😊 Cuando te decidas, escribime y te lo agendo al toque.'; }
+
+  const choice = parseChoice(text, st.offered);
+  if (choice) return bookText(T.reservar(st.offered.indexOf(choice) + 1));
+
+  const svc = matchService(E, text), pro = matchPro(E, text), dt = parseDate(text, today), part = parsePart(text);
+  const q = { profesional: pro?.name || null, fecha: dt?.date || null, desde: dt?.fromDate || null, momento: part };
+  if (svc && /(diferencia|que me conviene|cual me conviene|me conviene|o el|o la|vs|versus)/.test(t)) {
+    const many = E.listServices().filter(x => x.description && (x.aliases + ',' + x.name).split(',').map(norm).filter(Boolean).some(al => (' ' + t + ' ').includes(' ' + al + ' ') || (' ' + t + ' ').includes(' ' + al + '?')));
+    const uniq = [...new Map(many.filter(x => x.category === svc.category).map(x => [x.name, x])).values()].slice(0, 3);
+    if (uniq.length >= 2) { save({ serviceId: null, unknown: 0 }); return uniq.map(x => `*${x.name}* (${money(x.price)}): ${x.description}`).join('\n\n') + '\n\nSi me contás cómo son tus uñas y qué buscás (largo, que duren, algo natural), te digo cuál te conviene y te paso horarios 😊'; }
+  }
+  if (svc) {
+    save({ unknown: 0 });
+    const info = T.catalogo(svc.name)[0] || T.catalogo().find(x => x.servicio_id === svc.id);
+    if (/(que es|en que consiste|diferencia|cuanto dura|cuanto me dura|cuidados|como se hace|me conviene)/.test(t) && svc.description) {
+      return `${svc.description} En efectivo queda en ${money(Math.round(svc.price * (100 - S.cash_discount) / 100))} (con transferencia o tarjeta, ${money(svc.price)}). ` + offer(svc.id, q);
+    }
+    const dur = svc.duration >= 60 ? `${Math.floor(svc.duration / 60)} h${svc.duration % 60 ? ' ' + (svc.duration % 60) + ' min' : ''}` : `${svc.duration} min`;
+    return `${svc.description ? svc.description.replace(/<[^>]+>/g, '').split(/(?<=\.)\s/)[0] + ' ' : ''}Lleva más o menos ${humanDur(svc.duration)}. En efectivo queda en ${money(Math.round(svc.price * (100 - S.cash_discount) / 100))} (con transferencia o tarjeta, ${money(svc.price)}). ` + offer(svc.id, q) + (info ? '' : '');
+  }
+  if ((pro || dt || part) && st.serviceId) return offer(st.serviceId, { ...q, profesional: q.profesional || (st.proId ? E.getPro(st.proId)?.name : null) });
+  if (pro) { save({ proId: pro.id }); return `¡Dale! ¿Qué te gustaría hacerte con ${pro.name}?`; }
+  const kb = E.searchKb(text, 1)[0];
+  if (kb && kb.score >= 6) { save({ unknown: 0 }); const first = kb.contenido.split('\n')[0].split(/(?<=\.)\s/).slice(0, 2).join(' '); return `${first} Si querés, te paso precio y horarios 😊`; }
+  if (/precio|cuanto|lista|servicios|que hacen|que tienen|turno|reservar|agendar/.test(t)) return 'Hacemos manos, pies, cejas y pestañas ✨ ¿Qué te gustaría hacerte? Así te paso precio y horarios.';
+  if (/direccion|donde (estan|queda)|ubicacion|como llego/.test(t)) return `Estamos en ${S.address} 📍 ¿Ya sabés qué te querés hacer? Te paso precio y horarios.`;
+  if (/horario|abren|atienden|a que hora/.test(t)) return `Atendemos ${S.studio_hours_text}. ¿Qué te gustaría hacerte? Te busco un lugar.`;
+  if (GREET.test(t)) return asist ? `Hola${c.first_name ? ', ' + c.first_name : ''}. Soy ${asist}, del equipo de Éveil 😊 ¿En qué te puedo ayudar?` : `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te escribimos de Éveil 😊 ¿En qué te podemos ayudar?`;
+  if (/^(gracias|genial|perfecto|buenisimo|dale|ok)\b/.test(t)) return st.serviceId ? 'De nada 💛 Cuando quieras te reservo, me decís el día y listo.' : 'De nada 💛 ¿Querés que te pase horarios para algún servicio?';
+  const unknown = (st.unknown || 0) + 1; save({ unknown });
+  if (unknown >= 2) { T.derivar('El asistente no entendió la consulta'); return 'Le paso tu consulta a una de las chicas así te ayudan mejor 💛'; }
+  return 'Perdón, no te entendí bien 🙈 ¿Me contás qué te gustaría hacerte? Manos, pies, cejas o pestañas.';
+}
+
+// Sin IA no se puede leer la imagen: si tiene un turno pendiente de seña queda como comprobante a revisar; si no, la ve el equipo.
+function localMedia(E, convId, media) {
+  const conv = E.getConv(convId); const p = E.db.get(`SELECT id FROM appointments WHERE client_id=? AND status='pendiente_sena' AND deleted_at IS NULL AND date>=? ORDER BY start_min LIMIT 1`, [conv.client_id, absDate(E.now())]);
+  if (p) { if (media.fileId) E.db.run('UPDATE files SET appointment_id=? WHERE id=?', [p.id, media.fileId]); E.db.run('UPDATE appointments SET receipt_pending=1 WHERE id=?', [p.id]); E.setAttention(convId, 'Revisar comprobante de seña'); return '¡Gracias! 🙌 Ya le paso el comprobante a las chicas para que lo chequeen, y te confirmo el turno por acá enseguida.'; }
+  const conv0 = E.getConv(convId);
+  if (E.recentService && E.recentService(conv0.client_id)) { E.reportComplaint({ convId, text: media.text || '', fileId: media.fileId || null, motivo: 'Mandó una foto después de su servicio (revisar si es un problema)', gravedad: 'normal', source: 'alba' });
+    return '¡Gracias por la foto! Ya se la paso a Liana para que la vea y te escribe ella 💛'; }
+  E.handoff(convId, 'Mandó una foto: verla'); return '¡Gracias por la foto! Ya se la paso a una de las chicas para que te asesore bien 💛';
+}
+
+// ---------- Agente con IA (modelo configurable en el servidor) ----------
+const AI_TOOLS = [
+  { name: 'consultar_catalogo', description: 'Precios y duración reales. Pasá el texto del servicio que nombró la clienta, o vacío para todo el catálogo.', input_schema: { type: 'object', properties: { texto: { type: 'string' } } } },
+  { name: 'buscar_horarios', description: 'Horarios reales disponibles (hasta 2). Aplica las reglas del estudio. Usalo siempre antes de ofrecer horarios.', input_schema: { type: 'object', properties: { servicio_id: { type: 'integer' }, profesional: { type: 'string', description: 'Sólo si la clienta pidió una profesional' }, fecha: { type: 'string', description: 'YYYY-MM-DD si pidió un día puntual' }, momento: { type: 'string', enum: ['manana', 'tarde'] } }, required: ['servicio_id'] } },
+  { name: 'reservar', description: 'Reserva una de las opciones devueltas por buscar_horarios. Devuelve el estado real del turno.', input_schema: { type: 'object', properties: { opcion: { type: 'integer' } }, required: ['opcion'] } },
+  { name: 'guardar_nombre', description: 'Guarda nombre y apellido de la clienta.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' } }, required: ['nombre', 'apellido'] } },
+  { name: 'info_estudio', description: 'Dirección, horario, seña, políticas, cuidados y preguntas frecuentes del estudio. Usalo antes de responder cualquier consulta sobre políticas o cuidados.', input_schema: { type: 'object', properties: {} } },
+  { name: 'ver_ficha', description: 'Datos guardados de la clienta (nombre, etiquetas, Éveil Club).', input_schema: { type: 'object', properties: {} } },
+  { name: 'derivar_a_recepcion', description: 'Pasa el chat a una persona del equipo y pausa las respuestas automáticas. Usalo si pide hablar con alguien, tiene un reclamo o la consulta requiere criterio del equipo.', input_schema: { type: 'object', properties: { motivo: { type: 'string' } }, required: ['motivo'] } },
+  { name: 'reportar_reclamo', description: 'La clienta se queja o muestra un problema después de un servicio (también por foto). Pasa el chat a Liana, frena las respuestas automáticas y le avisa al momento.', input_schema: { type: 'object', properties: { motivo: { type: 'string', description: 'Qué pasó, en pocas palabras' }, gravedad: { type: 'string', enum: ['normal', 'alta'], description: 'alta si hay algo de salud (irritación, ardor, hinchazón, herida, reacción)' }, descripcion_foto: { type: 'string', description: 'Si mandó foto: qué se ve' } }, required: ['motivo', 'gravedad'] } },
+  { name: 'ultima_visita', description: 'Qué se hizo la clienta la última vez (servicios, con quién, preferencias guardadas: forma, largo, color, si prefiere charlar, qué toma). Usalo si pide "lo mismo que la última vez" o para personalizar.', input_schema: { type: 'object', properties: {} } },
+  { name: 'dar_de_baja', description: 'La clienta pidió no recibir más mensajes.', input_schema: { type: 'object', properties: {} } },
+  { name: 'buscar_biblioteca', description: 'Busca en la biblioteca del estudio (asesoría por tipo de uña, técnicas, cuidados, eventos, salud). Usalo antes de recomendar.', input_schema: { type: 'object', properties: { consulta: { type: 'string' } }, required: ['consulta'] } },
+  { name: 'registrar_comprobante', description: 'Registra el comprobante de seña que mandó en imagen, con los datos que leíste. El sistema valida monto, destino, fecha y número de operación y confirma el turno si todo coincide.', input_schema: { type: 'object', properties: { monto: { type: 'number' }, destino: { type: 'string', description: 'alias o CBU de destino' }, titular: { type: 'string', description: 'titular de la cuenta destino' }, fecha: { type: 'string', description: 'AAAA-MM-DD' }, numero_operacion: { type: 'string' }, legible: { type: 'boolean' } }, required: ['monto', 'legible'] } },
+  { name: 'link_pago_mercadopago', description: 'Genera el link de Mercado Pago para pagar la seña del turno pendiente.', input_schema: { type: 'object', properties: {} } },
+  { name: 'club', description: 'Estado de su tarjeta del Éveil Club o sumarla.', input_schema: { type: 'object', properties: { accion: { type: 'string', enum: ['estado', 'sumarme'] } }, required: ['accion'] } },
+];
+
+export function anthropicClient({ apiKey, model = 'claude-sonnet-5-5', baseUrl = 'https://api.anthropic.com' }) {
+  return async ({ system, messages, tools }) => {
+    const r = await fetch(baseUrl + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model, max_tokens: 600, system, messages, tools }) });
+    if (!r.ok) throw new Error('IA ' + r.status + ': ' + (await r.text()).slice(0, 200));
+    return r.json();
+  };
+}
+
+async function aiAgent(E, convId, call, { media = null, hooks = {} } = {}) {
+  const T = makeTools(E, convId); const S = E.settings(); const conv = E.getConv(convId); const c = E.getClient(conv.client_id);
+  const today = absDate(E.now());
+  const kbIdx = E.kbIndex();
+  const pend = E.db.get(`SELECT id FROM appointments WHERE client_id=? AND status='pendiente_sena' AND deleted_at IS NULL AND date>=? LIMIT 1`, [c.id, today]);
+  const system = `Sos ${S.assistant_name || 'la asistente'}, de ${S.studio_name} (${S.address_full || S.address}). Atendés el WhatsApp como parte del equipo.${S.assistant_name ? ` Si saludás por primera vez, presentate ("Soy ${S.assistant_name}, de Éveil").` : ''} Si te preguntan directamente si sos una persona o un asistente, no lo niegues: sos la asistente del estudio y, si quiere, la pasás con una de las chicas.
+ESTILO ÉVEIL (como escribe el equipo por WhatsApp): la marca es "lujo silencioso": la calidad se demuestra, no se anuncia. Tono cálido pero contenido, profesional y cercano, como alguien que sabe que el servicio vale lo que cuesta y no necesita convencer a nadie a los gritos. Podés tener un toque de humor suave cuando da, nunca forzado. Voseo argentino, mensajes cortos (2 a 4 líneas), usá su nombre. Nada de signos de exclamación en cadena, máximo un emoji, sin listas ni títulos, nada de "¡Aprovechá esta oferta única!" ni frases motivacionales. NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). Si te presentás: "Soy ${S.assistant_name || 'del equipo'}, del equipo de Éveil" (nunca "Bienvenida a Éveil"). Dirección siempre así: "📍 Av. Dorrego 1711, Palermo Hollywood. Timbre 61 + campanita 🔔".
+CÓMO CERRÁS LA VENTA (seleccionás, no persuadís: das la información con seguridad y dejás que decida; no se mendiga el turno):
+1) Primer mensaje: agradecé breve, confirmá el servicio y dale UN dato de valor concreto (técnica, duración, resultado) antes del precio. Si hace falta, UNA pregunta para entender qué necesita.
+2) Recomendá UNA opción con seguridad y explicá el beneficio en su vida (que le dure, que no se le rompan, verse prolija sin pensar).
+3) Precio: valor primero, después el número. Primero el precio en efectivo y aparte, sin dramatizar, el de transferencia o tarjeta. Nunca precios tachados ni "oferta", nunca bajes el precio ni inventes descuentos o combos (no existe combo de cejas + pestañas).
+4) Cerrá siempre con el siguiente paso concreto: dos horarios reales de buscar_horarios ("¿te queda mejor el martes a las 10 o el jueves a las 16?"). Si da un día u horario tentativo, buscalo y reservá en el momento.
+5) Objeciones: precio → valor (materiales, durabilidad, resultado) y precio en efectivo; tiempo → otro horario u otra profesional; dudas → resolvelas con la biblioteca; "lo voy a pensar" → no insistas en ese mensaje, dejá la puerta abierta (el sistema hace el seguimiento).
+6) Un solo extra relevante si suma de verdad (ej.: pies si se hace manos, tinte si se hace lifting).
+7) Si reservó pero no pagó la seña (te lo dice la ficha), ayudala a completarla: link de Mercado Pago o alias, resolvé lo que la frena, o ofrecé otro horario si ese no le sirve.
+Límites éticos: nunca inventes escasez, testimonios, promociones ni plazos; sólo usás disponibilidad real. Nada de presión ni culpa.
+ASESORÍA: antes de recomendar, consultá buscar_biblioteca con lo que cuenta la clienta (temas disponibles: ${kbIdx.join('; ')}). Usá también la descripción del catálogo. Si manda una foto de sus uñas, cejas o pestañas, describí con tacto lo que ves y recomendá según la biblioteca. Si en la foto ves heridas, infección, hongos o algo que parezca un tema de salud, no diagnostiques: decí que una de las chicas lo tiene que ver y usá derivar_a_recepcion. Temas de salud (alergias, embarazo, medicación): no des indicaciones, derivá.
+La ficha trae observaciones internas del equipo: usalas para hablarle con contexto y calidez, pero no las cites ni digas que hay notas.
+DATOS: NUNCA inventes precios, horarios, disponibilidad, pagos ni confirmaciones. Todo sale de las herramientas.
+RESERVA: necesitás nombre y apellido (si la ficha los tiene, no los pidas). Si el turno queda pendiente_sena, explicá que se confirma con la seña del ${S.deposit_percent}%.${S.mp_enabled ? ' Ofrecé primero pagarla con Mercado Pago (usá link_pago_mercadopago y mandale el link: se confirma sola).' : ''} También puede transferir al alias *${S.bank_alias}* a nombre de ${S.bank_holder} y mandar el comprobante por acá.
+COMPROBANTES: si manda una imagen que es un comprobante de pago, leé monto, destino (alias/CBU), titular, fecha (AAAA-MM-DD) y número de operación, y llamá a registrar_comprobante. Si devuelve ok, confirmale el turno con día y hora. Si no, decile con amabilidad que una de las chicas lo revisa y le confirma enseguida. Nunca confirmes un pago sin esa herramienta.
+${E.complaintPrompt ? E.complaintPrompt() : ''}
+LO MISMO QUE LA ÚLTIMA VEZ: si pide repetir, usá ultima_visita y buscá horarios de esos servicios con la misma profesional. Si la ficha tiene preferencias (color, forma, si prefiere charlar), usalas con naturalidad sin decir que están anotadas.
+DEMORAS: si avisa que llega tarde, agradecé y decile que le avisás a la profesional (el sistema ya lo registra).
+Si pide hablar con alguien o la consulta requiere criterio del equipo, usá derivar_a_recepcion.
+Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}`;
+  const msgs = [];
+  for (const m of E.messages(convId).slice(-16)) {
+    const role = m.direction === 'in' ? 'user' : 'assistant';
+    if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += '\n' + m.body; else msgs.push({ role, content: m.body });
+  }
+  while (msgs.length && msgs[0].role !== 'user') msgs.shift();
+  if (media && media.data && /^image\//.test(media.mime) && msgs.length && msgs[msgs.length - 1].role === 'user') {
+    const last = msgs[msgs.length - 1]; last.content = [{ type: 'image', source: { type: 'base64', media_type: media.mime, data: media.data } }, { type: 'text', text: String(last.content) }];
+  }
+  const facts = new Set(); // datos que la IA puede mencionar
+  for (let i = 0; i < 6; i++) {
+    const res = await call({ system, messages: msgs, tools: AI_TOOLS });
+    msgs.push({ role: 'assistant', content: res.content });
+    const uses = res.content.filter(b => b.type === 'tool_use');
+    if (!uses.length) {
+      const text = res.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+      return { text, facts };
+    }
+    const results = [];
+    for (const u of uses) {
+      const a = u.input || {}; let out;
+      if (u.name === 'consultar_catalogo') out = T.catalogo(a.texto);
+      else if (u.name === 'buscar_horarios') out = T.horarios({ servicio_id: a.servicio_id, profesional: a.profesional, fecha: a.fecha, momento: a.momento });
+      else if (u.name === 'reservar') out = T.reservar(a.opcion);
+      else if (u.name === 'guardar_nombre') out = T.guardarNombre(a.nombre, a.apellido);
+      else if (u.name === 'ver_ficha') out = T.ficha();
+      else if (u.name === 'info_estudio') out = T.infoEstudio();
+      else if (u.name === 'derivar_a_recepcion') out = T.derivar(a.motivo || 'Derivada automáticamente');
+      else if (u.name === 'dar_de_baja') out = T.baja();
+      else if (u.name === 'ultima_visita') out = E.lastVisit(conv.client_id) || { error: 'Todavía no tiene visitas' };
+      else if (u.name === 'reportar_reclamo') { const lastIn = E.messages(convId).filter(m => m.direction === 'in').slice(-1)[0];
+        out = E.reportComplaint({ convId, text: [lastIn?.body, a.descripcion_foto ? `[foto: ${a.descripcion_foto}]` : ''].filter(Boolean).join(' '), fileId: media?.fileId || null, motivo: a.motivo || 'Reclamo', gravedad: a.gravedad === 'alta' ? 'alta' : 'normal', source: 'alba' }); }
+      else if (u.name === 'club') out = T.club(a.accion);
+      else if (u.name === 'buscar_biblioteca') out = E.searchKb(a.consulta || '');
+      else if (u.name === 'registrar_comprobante') out = E.chatReceipt({ clientId: conv.client_id, fileId: media?.fileId || null, ...a });
+      else if (u.name === 'link_pago_mercadopago') { const p = E.db.get(`SELECT token FROM appointments WHERE client_id=? AND status='pendiente_sena' AND deleted_at IS NULL AND date>=? ORDER BY start_min LIMIT 1`, [conv.client_id, today]);
+        out = !p ? { error: 'No tiene turnos pendientes de seña' } : !(S.mp_enabled && hooks.mpLink) ? { error: 'Mercado Pago no está activo: pasale el alias' } : await hooks.mpLink(p.token).then(r => ({ link: r.url })).catch(e => ({ error: e.message })); }
+      else out = { error: 'herramienta desconocida' };
+      JSON.stringify(out).replace(/\d[\d.]*/g, n => facts.add(n.replace(/\./g, '')));
+      results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out) });
+    }
+    msgs.push({ role: 'user', content: results });
+  }
+  throw new Error('La IA no terminó la respuesta');
+}
+// Red de seguridad: si la IA menciona un monto u horario que no salió de una herramienta, se descarta su texto.
+const PET = /(,\s*|\s+)(linda|lindx|hermosa|reina|amor|amiga|bella|divina|corazon|corazón|preciosa|mi vida|bombón|bombon|genia)(?=\s*[!.,?😊💛✨🙌]|\s*$)/gi;
+export const cleanPet = t => String(t || '').replace(PET, '').replace(/\s+([!?.,])/g, '$1');
+export function invented(text, facts) {
+  for (const m of text.matchAll(/\$\s?([\d.]+)/g)) if (!facts.has(m[1].replace(/\./g, ''))) return true;
+  for (const m of text.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) if (!facts.has(m[1]) && !facts.has(m[1] + m[2])) return true;
+  return false;
+}
+
+export function createLia(E, { ai = null, log = () => {}, hooks = {} } = {}) {
+  return {
+    async handleInbound(phone, text, profile = null, waId = null, media = null) {
+      const r = E.recordInbound(phone, media ? `📷 ${media.mime && /pdf/.test(media.mime) ? 'Archivo' : 'Foto'}${text ? ': ' + text : ''}` : text, profile, waId);
+      if (media && media.dataUrl && !r.duplicate) { media.fileId = E.saveFile({ kind: 'wa_media', dataUrl: media.dataUrl, name: 'WhatsApp' }); E.db.run('UPDATE messages SET media_id=? WHERE id=(SELECT MAX(id) FROM messages WHERE conversation_id=?)', [media.fileId, r.conv.id]); }
+      if (r.duplicate) return { duplicate: true };
+      if (r.conv.paused) return { paused: true, reply: null };
+      let reply = null, engine = 'local';
+      if (media) media.text = text || '';
+      // Reclamos: se detectan antes que nada y van directo a Liana (Alba no los discute)
+      const cl = text && E.detectComplaint ? E.detectComplaint(text, r.conv.client_id) : null;
+      if (cl) {
+        E.reportComplaint({ convId: r.conv.id, text, fileId: media?.fileId || null, ...cl, source: 'alba' });
+        const fn = E.getClient(r.conv.client_id).first_name;
+        reply = `${fn ? fn + ', lamento' : 'Lamento'} mucho lo que pasó. Ya se lo paso a Liana y te escribe ella personalmente en un ratito.${cl.gravedad === 'alta' ? ' Si tenés mucho dolor, ardor o hinchazón, no esperes: consultá con un médico.' : ''}`;
+        E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); return { reply, engine: 'reclamo', conv: E.getConv(r.conv.id) };
+      }
+      // Demora: avisa que llega tarde a su turno de hoy → se le avisa a la profesional
+      const late = text && E.detectLate ? E.detectLate(text) : null;
+      if (late && E.todayAppt(r.conv.client_id)) {
+        const k = E.clientLate({ convId: r.conv.id, text, minutes: late.minutes });
+        reply = `¡Gracias por avisar${k.first_name ? ', ' + k.first_name : ''}! Ya le aviso a ${k.pro}. Te esperamos 💛`;
+        E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); return { reply, engine: 'demora', conv: E.getConv(r.conv.id) };
+      }
+      if (ai && E.settings().ai_enabled) {
+        try {
+          const before = E.getConv(r.conv.id).paused;
+          const out = await aiAgent(E, r.conv.id, ai, { media, hooks });
+          if (invented(out.text, out.facts)) {
+            log('IA descartada por dato no verificado: ' + out.text);
+            E.handoff(r.conv.id, 'La IA intentó dar un dato no verificado; revisar el chat');
+            reply = 'Le paso tu consulta a una de las chicas para confirmarte bien los datos 💛'; engine = 'ia-bloqueada';
+          } else { reply = cleanPet(out.text); engine = 'ia'; }
+          if (!before && E.getConv(r.conv.id).paused && !reply) reply = 'Ya le paso tu mensaje a una de las chicas del equipo 💛 En un ratito te responden por acá.';
+        } catch (e) { log('IA falló, uso agente local: ' + e.message); }
+      }
+      if (reply == null) reply = media ? localMedia(E, r.conv.id, media) : localAgent(E, r.conv.id, text);
+      if (reply) E.sendToConv(r.conv.id, { text: reply, author: 'lia' });
+      return { reply, engine, conv: E.getConv(r.conv.id) };
+    },
+  };
+}
