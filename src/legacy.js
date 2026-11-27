@@ -109,7 +109,20 @@ export function importLegacy(E, files, { replaceCatalog = null, wipe = false, in
     }
     // nombres: preferir el servicio activo; los que existen en dos categorías se resuelven por el nombre exacto
     for (const s2 of db.all('SELECT * FROM services ORDER BY active DESC, sort')) { const k = norm(s2.name); if (!svcByName.has(k)) svcByName.set(k, s2); const k2 = norm(s2.name.replace(/\s*\(pies\)$/i, '')); if (!svcByName.has(k2)) svcByName.set(k2, s2); }
+    // nombres viejos de la turnera anterior (antes de renombrar los servicios) → servicio actual
+    const OLD = { 'belleza de manos con esmaltado semipermanente': 'Esmaltado semipermanente', 'belleza de manos y pies con esmaltado semipermanente': 'Esmaltado semipermanente en manos y pies',
+      'belleza de manos y pies con esmaltado tradicional': 'Esmaltado tradicional en manos y pies', 'belleza de manos + esmaltado tradicional': 'Belleza de manos con esmaltado tradicional',
+      'mantenimiento de kapping con semipermanente': 'Mantenimiento de kapping', 'mantenimiento de esmaltado semipermanente': 'Mantenimiento de semipermanente',
+      'mantenimiento esculpidas con semipermanente': 'Mantenimiento de esculpidas', 'esculpidas + esmaltado': 'Esculpidas con esmaltado semipermanente', 'esculpidas': 'Esculpidas con esmaltado semipermanente',
+      'semipermanente': 'Esmaltado semipermanente', 'kapping': 'Kapping con esmaltado semipermanente', 'tinte': 'Tinte de cejas',
+      'full brows (perfilado + lamiando + tinte + nutricion & botox)': 'Full Brows (Perfilado + Laminado + Tinte + Nutrición & Botox)',
+      'laminado de cejas + botox & nutricion': 'Laminado de cejas con botox & nutrición', 'foxy - pestanas pelo por pelo': 'Personalizado - Pestañas pelo por pelo' };
+    for (const [k, v] of Object.entries(OLD)) { const s2 = db.get('SELECT * FROM services WHERE name=? ORDER BY active DESC LIMIT 1', [v]); if (s2 && !svcByName.has(norm(k))) svcByName.set(norm(k), s2); }
     const names = [...svcByName.keys()].sort((a, b) => b.length - a.length);
+    // servicio que ya no se ofrece (ej. de una cosmiatra anterior): se crea inactivo para no perder el historial
+    const retired = (name, total, cat) => { const nm = titleName(name); let s2 = db.get('SELECT * FROM services WHERE name=?', [nm]);
+      if (!s2) { E.saveService({ category: cat, name: nm, aliases: norm(nm), price: total || 0, duration: 60, nail_art_level: 0, example_fields: '', active: 0, sort: 900 }); s2 = db.get('SELECT * FROM services WHERE name=?', [nm]); R.avisos.push(`Se creó el servicio "${nm}" (inactivo, sólo para el historial).`); }
+      svcByName.set(norm(nm), s2); names.unshift(norm(nm)); names.sort((a, b) => b.length - a.length); return s2; };
     const splitServices = str => { let rest = norm(str); const out = [];
       while (rest) { const hit = names.find(n => rest === n || rest.startsWith(n + ' +') || rest.startsWith(n + ' ')); if (!hit) { out.push({ unknown: rest }); break; }
         out.push(svcByName.get(hit)); rest = rest.slice(hit.length).replace(/^\s*\+\s*/, '').trim(); } return out; };
@@ -160,7 +173,8 @@ export function importLegacy(E, files, { replaceCatalog = null, wipe = false, in
     for (const r of (T.turnos || []).slice().sort((a, b) => (a.Fecha + a.Hora).localeCompare(b.Fecha + b.Hora))) {
       const tid = Number(r['ID Turno']); if (turnoIds.has(tid)) continue; turnoIds.add(tid); R.turnos_archivo++;
       const c = findOrCreate({ dni: r['DNI Cliente'], nombre: r['Nombre Cliente'], telefono: r['Teléfono Cliente'], correo: r['Email Cliente'], nacimiento: r['Nacimiento Cliente'] }, `Turno #${tid}`);
-      const parts = splitServices(r.Servicios); const known = parts.filter(p => !p.unknown);
+      let parts = splitServices(r.Servicios); let known = parts.filter(p => !p.unknown);
+      if (!known.length && !/\+/.test(r.Servicios)) { retired(r.Servicios, Math.round(Number(r.Precio) || 0), /facial|dermapen|microneedling|lips|peeling|dermaplaning|hydra/i.test(r.Servicios) ? 'cosmetologia' : 'manos'); parts = splitServices(r.Servicios); known = parts.filter(p => !p.unknown); }
       if (!known.length) { R.no_asociadas.push(`Turno #${tid}: no reconocí el servicio "${r.Servicios}"`); continue; }
       if (parts.some(p => p.unknown)) R.avisos.push(`Turno #${tid}: parte del servicio no reconocida ("${parts.find(p => p.unknown).unknown}")`);
       const main = known[0], extras = known.slice(1);
@@ -202,7 +216,9 @@ export function importLegacy(E, files, { replaceCatalog = null, wipe = false, in
       }
       if (m) {
         const a = db.get('SELECT * FROM appointments WHERE id=?', [Number(m[1])]);
-        if (!a) { R.no_asociadas.push(`Cobro ${fecha} ${concept} ${amount}: no existe el turno #${m[1]}`); continue; }
+        if (!a) { // turno borrado en la turnera anterior (seña que quedó cobrada): entra igual a la caja
+          db.run(`INSERT INTO payments(kind, method, amount, note, day, created_at, operator, legacy_ref) VALUES('ajuste',?,?,?,?,?,?,?)`, [cuenta, amount, `${concept} (turno eliminado en la turnera anterior)`, d, toAbs(d, t), operador, 'caja']);
+          R.cobros_sin_turno = (R.cobros_sin_turno || 0) + 1; R.cobros++; continue; }
         const first = !db.get('SELECT 1 FROM payments WHERE appointment_id=?', [a.id]);
         const kind = /propina/i.test(tipo + concept) ? 'propina' : first && d < a.date ? 'sena' : 'saldo';
         db.run(`INSERT INTO payments(appointment_id, client_id, pro_id, kind, method, amount, note, day, created_at, operator, legacy_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, [a.id, a.client_id, a.pro_id, kind, cuenta, amount, concept, d, toAbs(d, t), operador, 'caja']);
