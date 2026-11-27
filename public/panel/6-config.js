@@ -142,14 +142,44 @@ VIEWS['config.alba'] = async () => {
   return `<section class="card"><h3>Asistente</h3><label>Nombre de la asistente<input id="k_assistant_name" value="${esc(st.assistant_name || '')}"></label>
     <label>Políticas, cuidados y preguntas frecuentes (responde con esto)<textarea id="k_kb_text" rows="10">${esc(st.kb_text)}</textarea></label><label>Horario del estudio (texto)<input id="k_studio_hours_text" value="${esc(st.studio_hours_text)}"></label><label>Dirección (texto corto)<input id="k_address" value="${esc(st.address)}"></label>
     <label>Dirección completa (mensajes)<input id="k_address_full" value="${esc(st.address_full)}"></label><label>Link de la web de reservas<input id="k_public_url" value="${esc(st.public_url)}"></label><label>Mail del estudio (aviso de cada reserva)<input id="k_admin_email" type="email" value="${esc(st.admin_email || '')}"></label></section>
-  <section class="card"><h3>WhatsApp (API oficial de Meta)</h3><p>${info.wa.configured ? '🟢 credenciales cargadas' : '⚪ sin credenciales: todo queda en el simulador'}</p><label class="inline"><input id="k_wa_live" type="checkbox" ${st.wa_live ? 'checked' : ''} ${info.wa.configured ? '' : 'disabled'}> Enviar a WhatsApp real</label>
+  ${meta.mode === 'demo' ? `<section class="card"><h3>WhatsApp</h3><p class="small muted">En la demo todo queda en el simulador.</p>` : await waBox(st)}
     <h3>IA</h3><p>${info.ai.configured ? '🟢 ' + esc(info.ai.model) : '⚪ sin clave: responde el agente local con las mismas reglas'}</p><label class="inline"><input id="k_ai_enabled" type="checkbox" ${st.ai_enabled ? 'checked' : ''} ${info.ai.configured ? '' : 'disabled'}> Usar IA</label></section>
   <section class="card"><h3>Comprobantes y comunicados</h3><label class="inline"><input id="k_receipt_auto" type="checkbox" ${st.receipt_auto ? 'checked' : ''}> Que ${esc(st.assistant_name || 'Alba')} confirme sola los turnos cuando el comprobante coincide (monto, alias/titular, fecha y número de operación nuevo)</label>
     <label>Antigüedad máxima del comprobante (días)<input id="k_receipt_max_days" type="number" value="${st.receipt_max_days}"></label>
     <div class="row"><label>Costo por mensaje de marketing de Meta (US$)<input id="k_meta_marketing_usd" type="number" step="0.0001" value="${st.meta_marketing_usd}"></label><label>Dólar para calcular ($)<input id="k_usd_ars" type="number" value="${st.usd_ars}"></label></div></section>
-  ${saveBtn(['assistant_name', 'kb_text', 'studio_hours_text', 'address', 'address_full', 'public_url', 'admin_email', 'wa_live', 'ai_enabled', 'receipt_auto', 'receipt_max_days', 'meta_marketing_usd', 'usd_ars'])}
-  <section class="card"><h3>Plantillas para aprobar en Meta</h3>${Object.entries(info.templates).map(([k, t]) => `<div class="box"><b>${k}</b> <span class="tag">${esc(t.category)}</span><p>${esc(t.body)}</p></div>`).join('')}</section>`;
+  ${saveBtn(['assistant_name', 'kb_text', 'studio_hours_text', 'address', 'address_full', 'public_url', 'admin_email', 'ai_enabled', 'receipt_auto', 'receipt_max_days', 'meta_marketing_usd', 'usd_ars'])}
+  ${meta.mode === 'demo' ? '' : await tplBox(info.templates)}`;
 };
+// ---- WhatsApp por YCloud: conectar, modo prueba y plantillas ----
+async function waBox(st) {
+  const w = await API.call('waStatus').catch(() => ({}));
+  if (w.fromEnv) return `<section class="card"><h3>WhatsApp</h3><p>🟢 Conectado con credenciales del servidor.</p>`;
+  const connect = on(async () => { const k = v('wa_key'); if (!k) return toast('Pegá la API key', true); $('#wa_msg').textContent = 'Conectando…';
+    try { const r = await API.call('waConnect', { apiKey: k }); toast('WhatsApp conectado en modo prueba'); await loadBase(); render(); } catch (e) { $('#wa_msg').textContent = e.message; } });
+  const saveTest = on(async () => { await call('saveSettings', { wa_test_mode: $('#wa_tm').checked, wa_test_numbers: v('wa_tn'), wa_echo_pause_min: Number(v('wa_ep')) || 0 }); toast('Guardado'); render(); });
+  const off = on(() => confirmBox('¿Desconectar WhatsApp? Alba deja de responder y no salen recordatorios. El número sigue andando normal en el celular.', 'Desconectar', async () => { await API.call('waDisconnect'); await loadBase(); render(); }));
+  if (!w.connected) return `<section class="card"><h3>WhatsApp</h3><p>⚪ <b>Sin conectar.</b> El número sigue en el celular del local como siempre. Cuando lo conectes con YCloud, Alba va a poder responder y mandar recordatorios desde el mismo número, y las chicas siguen viendo todo en el celular.</p>
+    <label>API key de YCloud (YCloud → Developers → API Keys)<input id="wa_key" type="password" autocomplete="off" placeholder="Pegala acá"></label>
+    <div class="row"><button class="primary" onclick="${connect}">Conectar WhatsApp</button></div><p class="small" id="wa_msg"></p>
+    <p class="small muted">Arranca en <b>modo prueba</b>: Alba sólo le contesta a los números que pongas abajo. Las clientas no reciben nada hasta que lo apagues.</p>`;
+  const n = w.number || {};
+  return `<section class="card"><h3>WhatsApp</h3><p>🟢 <b>Conectado</b> · ${esc(n.phone || '')}${n.name ? ' · ' + esc(n.name) : ''}${n.quality ? ' · calidad ' + esc(n.quality) : ''}</p>
+    ${w.test_mode ? `<div class="box warn"><b>🧪 Modo prueba</b>: Alba sólo le contesta y le escribe a estos números. Las demás clientas escriben normal, sus mensajes quedan en el panel y en el celular, y nadie les responde automáticamente.</div>` : `<div class="box ok"><b>✅ Alba está activa con todas las clientas.</b></div>`}
+    <label class="inline"><input id="wa_tm" type="checkbox" ${w.test_mode ? 'checked' : ''}> Modo prueba</label>
+    <label>Números de prueba (separados por coma, con código de área. Ej: 1155551234)<input id="wa_tn" value="${esc(w.test_numbers || '')}"></label>
+    <label>Cuando una de las chicas responde desde el celular, Alba se calla con esa clienta durante (minutos)<input id="wa_ep" type="number" value="${w.echo_pause_min ?? 360}"></label>
+    <div class="row"><button class="primary" onclick="${saveTest}">Guardar</button><button class="ghost" onclick="${off}">Desconectar</button></div>
+    <p class="small muted">Aviso de mensajes: <code>${esc(w.webhook || '')}</code> (se configuró solo en YCloud).</p>`;
+}
+async function tplBox(local) {
+  const t = await API.call('waTemplates').catch(() => ({ connected: false, items: [] }));
+  const send = on(async () => { const r = await API.call('waSubmitTemplates'); const err = r.filter(x => x.status === 'error');
+    toast(err.length ? `${err.length} con error: ${err[0].reason}` : 'Plantillas enviadas a Meta para revisar', !!err.length); render(); });
+  const lab = s => ({ APPROVED: '🟢 aprobada', PENDING: '🟡 en revisión', REJECTED: '🔴 rechazada', PAUSED: '⏸ pausada', DISABLED: '⛔ desactivada' }[String(s).toUpperCase()] || '⚪ ' + s);
+  return `<section class="card"><h3>Mensajes automáticos (plantillas de Meta)</h3><p class="small muted">Meta tiene que aprobar cada mensaje que inicia el estudio (recordatorios, seña, cuidados…). Suele tardar de minutos a 1 día.</p>
+    ${t.connected ? `<div class="row"><button class="primary" onclick="${send}">Enviar las que faltan a aprobar</button><button class="ghost" onclick="${on(render)}">Actualizar estado</button></div>` : '<p class="small">Se pueden enviar cuando WhatsApp esté conectado.</p>'}
+    ${t.items.map(x => `<div class="box"><b>${esc(x.name)}</b> <span class="tag">${esc(x.category || (local[x.name] || {}).category || '')}</span> ${lab(x.status)}${x.reason ? `<br><span class="small red">${esc(x.reason)}</span>` : ''}<p class="small">${esc((local[x.name] || {}).body || '')}</p></div>`).join('')}</section>`;
+}
 VIEWS['config.reglas'] = async () => { const st = await call('settings'); const n = (k, l) => `<label>${l}<input id="k_${k}" type="number" value="${st[k]}"></label>`, b = (k, l) => `<label class="inline"><input id="k_${k}" type="checkbox" ${st[k] ? 'checked' : ''}> ${l}</label>`;
   return `<section class="card"><h3>Reglas del estudio</h3>${b('high_season', '<b>Temporada alta</b>: reservas nuevas de manos y pies van primero con Rocío o Bianca')}${n('recurrent_threshold', 'Recurrente desde (visitas)')}${n('consulta_followup_hours', 'Seguimiento de consulta sin reserva (horas)')}
     ${b('followup_after_think', 'Seguir aunque haya dicho "lo voy a pensar"')}${n('noshow_delay_min', 'Si no asistió: escribirle a los (min)')}${b('reminder_enabled', 'Recordatorio por WhatsApp el día anterior')}<label>Hora del recordatorio<input id="k_reminder_hour" type="time" value="${st.reminder_hour}"></label>
