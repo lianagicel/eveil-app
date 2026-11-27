@@ -30,7 +30,12 @@ let flushing = false;
 const E = createEngine(nodeAdapter(sqlite), { onOutbound: () => setImmediate(() => { flushOutbox(); flushStaffAlerts(); }) }).init();
 if (seedEveil(E, { demo: env.SEED_DEMO === 'true' })) console.log('Base creada con el catálogo, agendas y horarios de Éveil');
 if (env.PUBLIC_URL) E.setSetting('public_url', env.PUBLIC_URL.replace(/\/$/, ''));
-const mpCfg = { token: env.MP_ACCESS_TOKEN || '', secret: env.MP_WEBHOOK_SECRET || '' };
+// Claves cargadas desde el panel (Configuración → Cobro de señas). Archivo privado junto a la base, nunca se devuelve al navegador.
+const SECRETS_PATH = path.join(path.dirname(DB_PATH), 'secrets.json');
+const readSecrets = () => { try { return JSON.parse(fs.readFileSync(SECRETS_PATH, 'utf8')); } catch { return {}; } };
+const writeSecrets = o => { fs.writeFileSync(SECRETS_PATH, JSON.stringify(o, null, 2), { mode: 0o600 }); try { fs.chmodSync(SECRETS_PATH, 0o600); } catch {} };
+const SEC = readSecrets();
+const mpCfg = { token: env.MP_ACCESS_TOKEN || SEC.mp_token || '', secret: env.MP_WEBHOOK_SECRET || SEC.mp_secret || '' };
 E.setSetting('mp_live', !!mpCfg.token); if (!mpCfg.token) E.setSetting('mp_enabled', false); else if (E.db.get("SELECT 1 FROM settings WHERE key='mp_auto_on'") == null) { E.setSetting('mp_enabled', true); E.setSetting('mp_auto_on', true); }
 const mpApi = async (pathq, opts = {}) => { const r = await fetch('https://api.mercadopago.com' + pathq, { ...opts, headers: { Authorization: 'Bearer ' + mpCfg.token, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error('Mercado Pago ' + r.status + ': ' + (j.message || '')); return j; };
@@ -184,6 +189,22 @@ async function rpc(method, args, user) {
   if (admin) {
     if (method === 'importLegacy') return importLegacy(E, args[0].files, { wipe: !!args[0].wipe });
     if (method === 'status') return status();
+    if (method === 'mpCredStatus') { const s = readSecrets(); return { configured: !!mpCfg.token, fromEnv: !!env.MP_ACCESS_TOKEN, account: s.mp_account || null, test: /^TEST-/.test(mpCfg.token), webhook: (E.settings().public_url || '') + '/webhook/mercadopago', secret: !!mpCfg.secret }; }
+    if (method === 'saveMpCredentials') {
+      const { token, secret, remove } = args[0] || {}; const s = readSecrets();
+      if (remove) { delete s.mp_token; delete s.mp_secret; delete s.mp_account; writeSecrets(s); mpCfg.token = env.MP_ACCESS_TOKEN || ''; mpCfg.secret = env.MP_WEBHOOK_SECRET || ''; E.setSetting('mp_live', !!mpCfg.token); if (!mpCfg.token) E.setSetting('mp_enabled', false); return { configured: !!mpCfg.token }; }
+      const t = String(token || '').trim();
+      if (t) {
+        if (!/^(APP_USR|TEST)-[\w-]{20,}$/.test(t)) throw new Error('Eso no parece un Access Token de Mercado Pago. Tiene que empezar con APP_USR- (o TEST- para pruebas).');
+        const r = await fetch('https://api.mercadopago.com/users/me', { headers: { Authorization: 'Bearer ' + t } }); const me = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error('Mercado Pago no aceptó ese Access Token. Copialo de nuevo, completo.');
+        s.mp_token = t; s.mp_account = [me.nickname, me.email].filter(Boolean).join(' · ') || String(me.id || ''); mpCfg.token = t;
+      }
+      if (secret !== undefined && String(secret).trim()) { s.mp_secret = String(secret).trim(); mpCfg.secret = s.mp_secret; }
+      if (!mpCfg.token) throw new Error('Pegá el Access Token.');
+      writeSecrets(s); E.setSetting('mp_live', true); E.setSetting('mp_enabled', true);
+      return { configured: true, account: s.mp_account || null, test: /^TEST-/.test(mpCfg.token) };
+    }
     if (method === 'simInbound') { const r = await lia.handleInbound(args[0], args[1], null, null, args[2] || null); setImmediate(syncCalendars); return { reply: r.reply, paused: !!r.paused, engine: r.engine }; }
     if (method === 'runScenarios') return runScenarios(clock => createEngine(nodeAdapter(new DatabaseSync(':memory:')), { now: () => clock.v }).init());
     if (method === 'saveSettings') {
