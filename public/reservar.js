@@ -52,9 +52,9 @@ window.Reserva = (function () {
       const f = R.form || {};
       html = frame(back(3) + `<h2>Tus datos</h2><label>Teléfono (WhatsApp)<input id="f_ph" inputmode="tel" placeholder="11 2345 6789" value="${esc(f.phone || '')}"></label>
         <label>Fecha de nacimiento<input id="f_bd" type="date" value="${esc(f.birthdate || '')}"></label><div class="row"><label>Nombre<input id="f_fn" value="${esc(f.first_name || '')}" autocomplete="given-name"></label><label>Apellido<input id="f_ln" value="${esc(f.last_name || '')}" autocomplete="family-name"></label></div>
-        <label>Email<input id="f_em" type="email" value="${esc(f.email || '')}" autocomplete="email"></label>` + summary()
+        <label>Email <span class="small muted">(te mandamos la confirmación y el recordatorio)</span><input id="f_em" type="email" value="${esc(f.email || '')}" autocomplete="email" required></label>` + summary()
         + nextBar('Continuar', () => { const g = id => document.getElementById(id).value.trim(); R.form = { phone: g('f_ph'), birthdate: g('f_bd'), first_name: g('f_fn'), last_name: g('f_ln'), email: g('f_em') };
-          if (R.form.phone.replace(/\D/g, '').length < 10) return toast('Revisá el teléfono: con código de área, sin 0 ni 15.'); if (!R.form.first_name || !R.form.last_name) return toast('Completá nombre y apellido.'); if (!R.form.birthdate) return toast('Completá tu fecha de nacimiento.');
+          if (R.form.phone.replace(/\D/g, '').length < 10) return toast('Revisá el teléfono: con código de área, sin 0 ni 15.'); if (!R.form.first_name || !R.form.last_name) return toast('Completá nombre y apellido.'); if (!R.form.birthdate) return toast('Completá tu fecha de nacimiento.'); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(R.form.email)) return toast('Completá tu email: ahí te llega la confirmación y el recordatorio.');
           R.step = I.terms_active ? 5 : 'book'; if (R.step === 'book') book(); else draw(); }), 4);
     } else if (R.step === 5) {
       html = frame(back(4) + `<h2>Políticas del estudio</h2><div class="terms">${esc(I.terms_text)}</div><label class="inline" style="margin:12px 0"><input type="checkbox" id="f_ok"> Leí y acepto las políticas de Éveil Estudio</label>`
