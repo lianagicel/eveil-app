@@ -120,17 +120,17 @@ EXPERIENCIA ÉVEIL
 // Mensajes automáticos (texto de la turnera actual). channel: whatsapp | email; mode: manual | auto
 export const MESSAGES = {
   recordatorio_manual: { title: 'Recordatorio manual', channel: 'whatsapp', mode: 'manual', active: true,
-    text: '¡Hola *{$CLIENTE_NOMBRE}*! 👋\nTe recordamos tu turno del *{$TURNO_DIA}* a las *{$TURNO_HORA}* ⏰ con {$AGENDA}.\nServicios: *{$SERVICIOS}* ✨\n📍 *{$TURNO_DIRECCION}*\n{$TURNO_MAPA}\n{$INDICACIONES}\nAbonando en efectivo tenés {$DESCUENTO_EFECTIVO} de descuento.\nConfirmá tu asistencia acá: *{$URL_CONFIRMA_ASIST}* ✅\n¡Te esperamos! 😊' },
-  turno_reservado: { title: 'Turno reservado', channel: 'email', mode: 'auto', active: true, subject: 'Reservaste un turno en {$MARCA}',
-    text: 'Hola {$CLIENTE_NOMBRE},\nAcabás de reservar un turno:\nEmpresa: {$MARCA}\nFecha: {$TURNO_FECHA}\nHora: {$TURNO_HORA}\nServicios: {$SERVICIOS}\nDirección: {$TURNO_DIRECCION}\nMapa: {$TURNO_MAPA}' },
-  turno_reprogramado: { title: 'Turno reprogramado', channel: 'email', mode: 'auto', active: true, subject: 'Se actualizó tu turno en {$MARCA}',
-    text: 'Hola {$CLIENTE_NOMBRE},\nSe actualizó el turno. Ésta es la nueva información:\nEmpresa: {$MARCA}\nFecha: {$TURNO_FECHA}\nHora: {$TURNO_HORA}\nServicios: {$SERVICIOS}\nDirección: {$TURNO_DIRECCION}\nMapa: {$TURNO_MAPA}' },
-  turno_cancelado: { title: 'Turno cancelado', channel: 'email', mode: 'auto', active: true, subject: 'Se canceló tu turno en {$MARCA}',
-    text: 'Hola {$CLIENTE_NOMBRE},\nSe acaba de cancelar un turno:\nEmpresa: {$MARCA}\nFecha: {$TURNO_FECHA}\nHora: {$TURNO_HORA}\nDirección: {$TURNO_DIRECCION}\nMapa: {$TURNO_MAPA}' },
-  recordatorio: { title: 'Recordatorio (1 día antes)', channel: 'email', mode: 'auto', active: true, subject: 'Recordatorio de tu turno en {$MARCA}',
-    text: 'Hola {$CLIENTE_NOMBRE},\nTe recordamos el turno con {$MARCA} para el día {$TURNO_DIA} a las {$TURNO_HORA}.\nServicios a realizar: {$SERVICIOS}.\nLa dirección es {$TURNO_DIRECCION}.\n{$TURNO_MAPA}\n{$INDICACIONES}\nAbonando en efectivo tenés {$DESCUENTO_EFECTIVO} de descuento.\nConfirmá tu asistencia: {$URL_CONFIRMA_ASIST}\nMuchas gracias,' },
+    text: '¡Hola, {$CLIENTE_NOMBRE}! Te recordamos tu turno {$TURNO_FECHA_DENTRO_DE}, {$TURNO_DIA}, a las {$TURNO_HORA} hs con {$AGENDA} 💛\n{$SERVICIOS}\n📍 {$TURNO_DIRECCION}\n{$TURNO_MAPA}\n{$INDICACIONES}\nAbonando en efectivo tenés {$DESCUENTO_EFECTIVO} de descuento.\nConfirmá acá que venís: {$URL_CONFIRMA_ASIST}\n¡Te esperamos!' },
+  turno_reservado: { title: 'Turno confirmado', channel: 'email', mode: 'auto', active: true, subject: 'Tu turno está confirmado · {$TURNO_DIA}, {$TURNO_HORA} hs',
+    text: 'Hola, {$CLIENTE_NOMBRE}.\nTu turno está confirmado. Te esperamos.\n{$SERVICIOS}\n{$TURNO_DIA} · {$TURNO_HORA} hs · con {$AGENDA}\n{$TURNO_DIRECCION}\n{$TURNO_MAPA}\nEl día anterior te mandamos un recordatorio. Si necesitás cambiar el horario, avisanos con tiempo así le damos el lugar a otra clienta.\nVer mi turno: {$URL_CONFIRMA_ASIST}' },
+  turno_reprogramado: { title: 'Turno reprogramado', channel: 'email', mode: 'auto', active: true, subject: 'Cambiamos tu turno · {$TURNO_DIA}, {$TURNO_HORA} hs',
+    text: 'Hola, {$CLIENTE_NOMBRE}.\nTu turno quedó en el nuevo horario.\n{$SERVICIOS}\n{$TURNO_DIA} · {$TURNO_HORA} hs · con {$AGENDA}\n{$TURNO_DIRECCION}\n{$TURNO_MAPA}\nVer mi turno: {$URL_CONFIRMA_ASIST}' },
+  turno_cancelado: { title: 'Turno cancelado', channel: 'email', mode: 'auto', active: true, subject: 'Tu turno del {$TURNO_DIA} quedó cancelado',
+    text: 'Hola, {$CLIENTE_NOMBRE}.\nTu turno del {$TURNO_DIA} a las {$TURNO_HORA} hs quedó cancelado.\nCuando quieras volver, reservá un nuevo horario desde la web.\nReservar un turno: {$URL_WEB}/reservar' },
+  recordatorio: { title: 'Recordatorio (1 día antes)', channel: 'email', mode: 'auto', active: true, subject: 'Te esperamos {$TURNO_FECHA_DENTRO_DE} a las {$TURNO_HORA} hs',
+    text: 'Hola, {$CLIENTE_NOMBRE}.\nTe esperamos {$TURNO_FECHA_DENTRO_DE}, {$TURNO_DIA}, a las {$TURNO_HORA} hs.\n{$SERVICIOS}\ncon {$AGENDA}\n{$TURNO_DIRECCION}\n{$TURNO_MAPA}\n{$INDICACIONES}\nAbonando en efectivo tenés {$DESCUENTO_EFECTIVO} de descuento.\nSi no podés venir, avisanos con tiempo así le damos el lugar a otra clienta.\nConfirmo que voy: {$URL_CONFIRMA_ASIST}' },
   notifica_admin: { title: 'Notifica administrador', channel: 'email', mode: 'auto', active: true, subject: 'Nueva reserva: {$CLIENTE_NOMBRE} · {$TURNO_FECHA} {$TURNO_HORA}',
-    text: 'Nueva reserva en {$MARCA}\nClienta: {$CLIENTE_NOMBRE}\nAgenda: {$AGENDA}\nFecha: {$TURNO_FECHA} {$TURNO_HORA}\nServicios: {$SERVICIOS}' },
+    text: 'Nueva reserva confirmada en {$MARCA}\nClienta: {$CLIENTE_NOMBRE}\nAgenda: {$AGENDA}\nFecha: {$TURNO_FECHA} {$TURNO_HORA}\nServicios: {$SERVICIOS}' },
 };
 export const MSG_VARS = ['{$MARCA}', '{$SUCURSAL}', '{$CLIENTE_NOMBRE}', '{$TURNO_FECHA}', '{$TURNO_FECHA_DENTRO_DE}', '{$TURNO_DIA}', '{$TURNO_HORA}', '{$TURNO_DIRECCION}', '{$TURNO_MAPA}', '{$TURNO_ZOOM}', '{$AGENDA}', '{$SERVICIOS}', '{$URL_WEB}', '{$URL_CONFIRMA_ASIST}', '{$INDICACIONES}', '{$DESCUENTO_EFECTIVO}'];
 

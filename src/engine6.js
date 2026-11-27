@@ -3,6 +3,8 @@
 // recibo por WhatsApp, fotos de trabajos en la web y un tope de mensajes automáticos por semana.
 import { DAY, absDate, absTime, addDays, toAbs, norm, money, lc, cleanPhone, humanSlot } from './engine.js';
 import { fmtDate, longDay, normAR } from './engine2.js';
+import { MESSAGES } from './catalog.js';
+import { MSGS_V1 } from './msgs_v1.js';
 
 // Cuidados para mandar el mismo día, según el servicio
 export const CARE_SEED = [
@@ -36,7 +38,51 @@ export function extend6(E) {
     const rm = get("SELECT value FROM settings WHERE key='review_message'");
     if (rm && JSON.parse(rm.value).startsWith('¡Gracias por venir hoy')) E.setSetting('review_message', '¡Hola, {nombre}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}');
     E.ensureCareSeed();
+    // Mensajes v2 (voz Éveil): se reemplazan sólo los que nadie editó
+    if (!S().msgs_v2) { const m = S().messages || {};
+      for (const [k, v1] of Object.entries(MSGS_V1)) if (m[k] && MESSAGES[k] && m[k].text === v1.text && (m[k].subject || '') === v1.subject) m[k] = { ...m[k], subject: MESSAGES[k].subject, text: MESSAGES[k].text, title: MESSAGES[k].title };
+      E.setSetting('messages', m); E.setSetting('msgs_v2', true); }
     return E;
+  };
+  // El mail de "turno confirmado" (y el aviso al estudio) espera a que entre la seña
+  const HOLD = new Set(['turno_reservado', 'notifica_admin']);
+  const queue0 = E.queueEmail;
+  E.queueEmail = (key, apptId) => {
+    const ok = queue0(key, apptId); if (!ok || !HOLD.has(key)) return ok;
+    const a = get('SELECT status FROM appointments WHERE id=?', [apptId]);
+    if (a && a.status === 'pendiente_sena') run(`UPDATE emails SET status='espera_sena' WHERE id=(SELECT MAX(id) FROM emails WHERE appointment_id=? AND kind=?)`, [apptId, key]);
+    return ok;
+  };
+  E.releaseHeldEmails = () => {
+    let n = 0;
+    for (const m of all(`SELECT e.id, e.kind, e.appointment_id, a.status, a.deleted_at, a.start_min FROM emails e LEFT JOIN appointments a ON a.id=e.appointment_id WHERE e.status='espera_sena'`)) {
+      if (!m.status || m.deleted_at || !['pendiente_sena', 'confirmado'].includes(m.status) || m.start_min <= E.now()) { run(`UPDATE emails SET status='omitido' WHERE id=?`, [m.id]); continue; }
+      if (m.status !== 'confirmado') continue;
+      const r = E.renderMsg(m.kind, m.appointment_id); run('UPDATE emails SET subject=?, body=?, status=? WHERE id=?', [r.subject, r.text, S().email_live ? 'pendiente' : 'sin_configurar', m.id]); n++;
+    }
+    return n;
+  };
+  // Diseño del mail (colores de la web): el texto sigue siendo editable desde el panel
+  E.emailHtml = ({ subject = '', text = '' }) => {
+    const st = S(); const h = x => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const C = { bg: '#F5F0EA', ink: '#2E3440', olive: '#6B6B3B', oak: '#C4A27A', muted: '#8A8578' };
+    const lines = String(text).split('\n').map(l => l.trim()).filter(Boolean); const url = /^https?:\/\/\S+$/;
+    const body = lines.map((l, i) => {
+      const lab = /^(.{2,40}?):\s*(https?:\/\/\S+)$/.exec(l);
+      if (lab) return `<tr><td style="padding:18px 0 6px"><a href="${h(lab[2])}" style="display:inline-block;background:${C.olive};color:#fff;text-decoration:none;padding:13px 26px;border-radius:999px;font-size:15px;letter-spacing:.3px">${h(lab[1])}</a></td></tr>`;
+      if (url.test(l)) return /maps|goo\.gl/.test(l) ? `<tr><td style="padding:0 0 10px"><a href="${h(l)}" style="color:${C.olive};font-size:14px">Cómo llegar →</a></td></tr>` : `<tr><td style="padding:0 0 10px"><a href="${h(l)}" style="color:${C.olive};font-size:14px;word-break:break-all">${h(l)}</a></td></tr>`;
+      const linked = h(l).replace(/(https?:\/\/[^\s<]+)/g, u => `<a href="${u}" style="color:${C.olive}">${u}</a>`);
+      if (i === 0) return `<tr><td style="padding:0 0 6px;font-size:17px">${linked}</td></tr>`;
+      if (i === 1) return `<tr><td style="padding:0 0 16px;font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:1.3;color:${C.ink}">${linked}</td></tr>`;
+      return `<tr><td style="padding:0 0 8px;font-size:15px;line-height:1.55">${linked}</td></tr>`; }).join('');
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(subject)}</title></head>
+<body style="margin:0;padding:0;background:${C.bg}"><span style="display:none;max-height:0;overflow:hidden">${h(lines[1] || subject)}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.bg}"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;color:${C.ink}">
+<tr><td align="center" style="padding:0 0 22px"><div style="font-family:Georgia,'Times New Roman',serif;font-size:26px;letter-spacing:9px;color:${C.ink}">ÉVEIL</div><div style="font-size:11px;letter-spacing:3px;color:${C.muted};text-transform:uppercase;margin-top:4px">Estudio · ${h(st.branch || 'Palermo Hollywood')}</div></td></tr>
+<tr><td style="background:#fff;border-radius:14px;padding:30px 28px;border-top:3px solid ${C.oak}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${body}</table></td></tr>
+<tr><td align="center" style="padding:22px 10px 0;font-size:12px;line-height:1.6;color:${C.muted}">${h(st.address_full || '')}<br><a href="https://instagram.com/eveil.estudio" style="color:${C.muted}">@eveil.estudio</a></td></tr>
+</table></td></tr></table></body></html>`;
   };
   E.ensureCareSeed = () => { if (get("SELECT 1 FROM settings WHERE key='care_seeded'") || !get('SELECT 1 FROM services LIMIT 1')) return;
     for (const s of all('SELECT id, name FROM services')) { const hit = CARE_SEED.find(([re]) => re.test(norm(s.name))); if (hit) run("UPDATE services SET care_text=? WHERE id=? AND COALESCE(care_text,'')=''", [hit[1], s.id]); }
