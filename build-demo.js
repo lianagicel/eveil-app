@@ -28,7 +28,7 @@ label{display:block;margin:6px 0;font-size:13px;color:var(--mute)}label input,la
 details{margin:8px 0}summary{cursor:pointer;color:var(--olive);font-size:14px}.loading{color:var(--mute);padding:24px}.av{width:40px;height:40px;border-radius:50%;background:var(--acc2);display:inline-flex;align-items:center;justify-content:center;font-weight:500;flex:0 0 40px}.av.sm{width:28px;height:28px;flex-basis:28px;font-size:12px}
 `;
 const CSS = BASE + `
-body{display:grid;grid-template-columns:240px 1fr;min-height:100vh}body.login{display:block}
+body{display:grid;grid-template-columns:240px 1fr;min-height:100vh}body.login{display:block}body.login #side,body.login #clock,body.login #top{display:none}body.login .wrapmain{margin:0;padding:0}
 #side{background:var(--ink);color:#E9E2D8;padding:16px 10px;position:sticky;top:0;height:100vh;overflow:auto}#side .brand{padding:4px 10px 14px}#side .brand b{font:600 26px var(--serif);letter-spacing:.18em;display:block;color:#F5F0EA}#side .brand span{font-size:12px;color:var(--acc)}
 .navh{display:flex;gap:8px;align-items:center;width:100%;border:0;background:transparent;color:#E9E2D8;text-align:left;padding:8px 10px;border-radius:10px;font-size:14px}.navh span{width:20px}.navsec.on>.navh{background:#3B4250;color:#fff}
 .navsubs{display:flex;flex-direction:column;padding:2px 0 6px 36px}.navsubs button{border:0;background:transparent;color:#B8B2A8;text-align:left;padding:4px 8px;font-size:13px;border-radius:8px}.navsubs button.on{color:#fff;background:#3B4250}.navsec:not(.on) .navsubs{display:none}
