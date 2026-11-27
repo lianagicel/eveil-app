@@ -5,7 +5,7 @@
 2. En el DNS de eveilestudio.ar: registro **A** `turnos` → IP del servidor.
 3. En la consola del servidor (como root):
 ```
-curl -fsSL https://raw.githubusercontent.com/USUARIO/eveil-app/main/scripts/instalar-servidor.sh | bash -s -- USUARIO turnos.eveilestudio.ar
+curl -fsSL https://raw.githubusercontent.com/lianagicel/eveil-app/main/instalar-servidor.sh | bash -s -- lianagicel turnos.eveilestudio.ar
 ```
 4. Entrar a https://turnos.eveilestudio.ar → Configuración → Usuarios → contraseña para cada una.
 5. Credenciales (Mercado Pago, IA, WhatsApp, ARCA): `nano /etc/eveil.env` y `systemctl restart eveil`. Nunca van en este repositorio.
