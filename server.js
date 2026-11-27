@@ -116,7 +116,7 @@ async function autoVerifyReceipt(kind, token) {
     syncCalendars();
   } catch (e) { console.error('[comprobante IA]', e.message); }
 }
-const emailCfg = { key: env.EMAIL_API_KEY || '', from: env.EMAIL_FROM || '' };
+const emailCfg = { key: env.EMAIL_API_KEY || SEC.email_key || '', from: env.EMAIL_FROM || SEC.email_from || '' };
 E.setSetting('email_live', !!(emailCfg.key && emailCfg.from));
 if (!waReady(wa)) E.setSetting('wa_live', false);
 
@@ -270,6 +270,27 @@ async function rpc(method, args, user) {
       if (!mpCfg.token) throw new Error('Pegá el Access Token.');
       writeSecrets(s); E.setSetting('mp_live', true); E.setSetting('mp_enabled', true);
       return { configured: true, account: s.mp_account || null, test: /^TEST-/.test(mpCfg.token) };
+    }
+    if (method === 'emailCredStatus') {
+      let domains = null; if (emailCfg.key) { try { const r = await fetch('https://api.resend.com/domains', { headers: { Authorization: 'Bearer ' + emailCfg.key } }); if (r.ok) domains = ((await r.json()).data || []).map(d => ({ name: d.name, status: d.status })); } catch {} }
+      return { configured: !!(emailCfg.key && emailCfg.from), from: emailCfg.from || null, fromEnv: !!env.EMAIL_API_KEY, domains }; }
+    if (method === 'saveEmailCredentials') {
+      const { key, from, remove } = args[0] || {}; const s = readSecrets();
+      if (remove) { delete s.email_key; delete s.email_from; writeSecrets(s); emailCfg.key = env.EMAIL_API_KEY || ''; emailCfg.from = env.EMAIL_FROM || ''; E.setSetting('email_live', !!(emailCfg.key && emailCfg.from)); return { configured: false }; }
+      const k = String(key || '').trim(), f = String(from || '').trim();
+      if (k) { if (!/^re_[\w]{10,}$/.test(k)) throw new Error('Eso no parece una API key de Resend. Empieza con re_.');
+        const r = await fetch('https://api.resend.com/domains', { headers: { Authorization: 'Bearer ' + k } });
+        if (r.status === 401 || r.status === 403) { const t = await r.text(); if (!/restricted/i.test(t)) throw new Error('Resend no aceptó esa API key. Copiala de nuevo, completa.'); }
+        s.email_key = k; emailCfg.key = k; }
+      if (f) { if (!/@/.test(f)) throw new Error('El remitente tiene que ser un mail, por ejemplo turnos@eveilestudio.ar'); s.email_from = f; emailCfg.from = f; }
+      if (!emailCfg.key || !emailCfg.from) throw new Error('Falta la API key o el remitente.');
+      writeSecrets(s); E.setSetting('email_live', true); return { configured: true, from: emailCfg.from };
+    }
+    if (method === 'emailTest') {
+      const to = String((args[0] || {}).to || E.settings().admin_email || '').trim(); if (!/@/.test(to)) throw new Error('Poné un mail para la prueba.');
+      if (!emailCfg.key) throw new Error('Primero conectá el mail.');
+      const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + emailCfg.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: emailCfg.from, to: [to], subject: 'Prueba · Éveil Estudio', text: '¡Funciona! Así les van a llegar los recordatorios a las clientas.' }) });
+      if (!r.ok) throw new Error('No salió: ' + (await r.text()).slice(0, 200)); return { ok: true, to };
     }
     if (method === 'simInbound') { const r = await lia.handleInbound(args[0], args[1], null, null, args[2] || null); setImmediate(syncCalendars); return { reply: r.reply, paused: !!r.paused, engine: r.engine }; }
     if (method === 'runScenarios') return runScenarios(clock => createEngine(nodeAdapter(new DatabaseSync(':memory:')), { now: () => clock.v }).init());
