@@ -174,8 +174,18 @@ async function render() {
 }
 function whoBar() {
   if (meta.mode === 'demo') return `<label class="small">Ver como<select onchange="${on(async e => { await API.setUser(e.target.value); meta.user = await API.call('me'); await loadBase(); render(); })}">${(meta.demoUsers || []).map(u => `<option value="${u.id}" ${meta.user && meta.user.id === u.id ? 'selected' : ''}>${esc(u.name)} · ${u.role === 'admin' ? 'administración' : u.role}</option>`).join('')}</select></label>`;
-  return meta.user ? `<div class="small">${esc(meta.user.name)}</div><button class="mini ghost" onclick="${on(async () => { await API.logout(); location.reload(); })}">Salir</button>` : '';
+  return meta.user ? `<div class="small">${esc(meta.user.name)}</div><button class="mini ghost" onclick="${on(gcalModal)}">📅 Google Calendar</button> <button class="mini ghost" onclick="${on(async () => { await API.logout(); location.reload(); })}">Salir</button>` : '';
 }
+async function gcalMineHTML() {
+  if (meta.mode === 'demo') return '<p class="small muted">En la demo no se conecta.</p>';
+  const g = await API.call('gcalMine').catch(() => ({}));
+  if (!g.configured) return '<p class="small muted">Todavía no está habilitado. La administradora lo activa en Configuración → Google Calendar.</p>';
+  const go = on(async () => { const r = await API.call('gcalConnectUrl'); location.href = r.url; });
+  const off = on(() => confirmBox('¿Desconectar tu Google Calendar? Se borra el calendario "Éveil · Turnos" de tu Google.', 'Desconectar', async () => { await API.call('gcalDisconnect'); closeModal(); toast('Desconectado'); render(); }));
+  if (g.connected) return `<p>🟢 <b>Conectado</b>${g.email ? ' · ' + esc(g.email) : ''}${g.synced_at ? '<br><span class="small muted">Al día</span>' : '<br><span class="small muted">Cargando tus turnos… puede tardar unos minutos</span>'}</p>${g.error ? `<p class="small" style="color:var(--bad)">${esc(g.error)}</p>` : ''}<div class="row"><button class="mini ghost" onclick="${off}">Desconectar</button></div>`;
+  return `${g.error ? `<p class="small" style="color:var(--bad)">${esc(g.error)}</p>` : ''}<p class="small muted">Te va a pedir elegir tu cuenta de Google. Si aparece "Google no verificó esta app", tocá <b>Avanzado → Ir a Éveil Turnos</b>: es la app del estudio.</p><button class="primary" onclick="${go}">Conectar mi Google Calendar</button>`;
+}
+async function gcalModal() { modal(`<h3>📅 Mi Google Calendar</h3><p class="small">Te aparece un calendario <b>"Éveil · Turnos"</b> con ${isAdmin() ? 'todos los turnos' : 'tus turnos'}, y se actualiza solo cuando algo cambia en el panel.</p>${await gcalMineHTML()}`); }
 function loginScreen(err) {
   document.body.classList.add('login');
   $('#main').innerHTML = `<section class="card login"><h2>ÉVEIL · Panel</h2><label>Usuario<input id="lg_u" autocapitalize="off" autocomplete="username"></label><label>Contraseña<input id="lg_p" type="password" autocomplete="current-password"></label>

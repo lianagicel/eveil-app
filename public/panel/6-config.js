@@ -125,11 +125,16 @@ VIEWS['config.estados'] = async () => { const st = await call('settings'); const
   return `<h2>Estados de asistencia</h2><p class="small muted">Título, texto del botón que ve la clienta en el link de confirmación, y color.</p>${Object.entries(E2).map(([k, e]) => `<div class="row"><label>Título<input id="es_t${k}" value="${esc(e.title)}"></label><label>Botón<input id="es_b${k}" value="${esc(e.button || '')}"></label><label>Color<input id="es_c${k}" type="color" value="${e.color}"></label></div>`).join('')}
     <button class="primary" onclick="${on(async () => { const o = {}; for (const k of Object.keys(E2)) o[k] = { title: v('es_t' + k), button: v('es_b' + k), color: v('es_c' + k) }; await call('saveSettings', { estados: o }); await loadBase(); toast('Estados guardados'); render(); })}">Guardar</button>`; };
 VIEWS['config.gcal'] = async () => {
-  const info = isAdmin() ? await API.call('status').catch(() => ({})) : {};
-  return `<section class="card"><h3>Google Calendar</h3><p>Estado: ${info.gcal?.enabled ? '🟢 activo · cuenta del estudio <b>' + esc(info.gcal.email) + '</b>' : '⚪ se activa en el servidor'}</p>
-    <p class="small">Cada turno aparece en el calendario de su profesional: se crea al reservar, se mueve si cambia y se borra si se cancela.</p>
-    ${PROS.map(p => `<div class="row"><b style="flex:0 0 110px">${esc(p.name)}</b><input id="gc${p.id}" type="email" placeholder="gmail de ${esc(p.name)}" value="${esc(p.gcal_id || '')}"><button onclick="${on(async () => { await call('savePro', { ...p, gcal_id: v('gc' + p.id) }); await loadBase(); toast('Vinculado'); })}">Vincular</button>${p.gcal_id ? `<button class="ghost" onclick="${on(async () => { await call('savePro', { ...p, gcal_id: null }); await loadBase(); render(); })}">Desvincular</button>` : ''}</div>`).join('')}
-    <p class="small muted">Cada chica comparte su calendario con ${info.gcal?.email ? '<b>' + esc(info.gcal.email) + '</b>' : 'la cuenta del estudio'} con permiso "Hacer cambios en eventos".</p></section>`;
+  const st = isAdmin() && meta.mode !== 'demo' ? await API.call('gcalOAuthStatus').catch(() => ({})) : {};
+  const save = on(async () => { await API.call('saveGcalOAuth', { clientId: v('go_id'), clientSecret: v('go_sec') }); toast('Google Calendar configurado'); render(); });
+  const off = on(() => confirmBox('¿Desconectar Google Calendar del estudio? Nadie más va a poder conectar su calendario hasta que lo vuelvas a cargar.', 'Desconectar', async () => { await API.call('saveGcalOAuth', { remove: true }); render(); }));
+  const admin = isAdmin() ? `<section class="card" style="background:#fffdf8"><h3>Configuración del estudio</h3>${st.configured ? '<p>🟢 <b>Listo.</b> Cada persona ya puede conectar su calendario desde su panel.</p>' : '<p>⚪ <b>Falta cargar la app de Google.</b> Pegá el ID de cliente y el secreto que te dio Google Cloud.</p>'}
+    <label>${st.configured ? 'Cambiar ID de cliente' : 'ID de cliente'}<input id="go_id" autocomplete="off" placeholder="…apps.googleusercontent.com"></label>
+    <label>${st.configured ? 'Cambiar secreto' : 'Secreto del cliente'}<input id="go_sec" type="password" autocomplete="off" placeholder="GOCSPX-…"></label>
+    <div class="row"><button class="primary" onclick="${save}">Guardar</button>${st.configured ? `<button class="ghost" onclick="${off}">Desconectar</button>` : ''}</div>
+    <p class="small muted">Dirección de redireccionamiento para Google: <code>${esc(st.redirect || '')}</code>. Las claves quedan guardadas sólo en el servidor.</p>
+    ${(st.users || []).length ? `<h4>Quiénes lo conectaron</h4>${st.users.map(u => `<div class="hrow"><span><b>${esc(u.name || 'Usuario ' + u.user_id)}</b> · ${esc(u.email || '')}${u.error ? ' · <span style="color:var(--bad)">' + esc(u.error) + '</span>' : u.synced_at ? ' · ✓ al día' : ''}</span></div>`).join('')}` : ''}</section>` : '';
+  return `<section class="card"><h3>Google Calendar</h3><p class="small">Cada persona conecta <b>su</b> Google Calendar desde su panel y le aparece un calendario <b>"Éveil · Turnos"</b> que se actualiza solo: las profesionales ven sus turnos y las administradoras, todos. No muestra teléfonos, mails ni DNI.</p>${await gcalMineHTML()}</section>${admin}`;
 };
 async function mpCredBox() {
   if (!isAdmin()) return `<p class="small muted">${ST.mp_live ? '🟢 Mercado Pago conectado.' : '⚪ Mercado Pago sin conectar.'}</p>`;
@@ -231,5 +236,6 @@ window.App = { h: (k, e) => H[k] && H[k](e), async start() {
   await refreshClock(); await loadBase();
   $('#burger').onclick = () => document.body.classList.toggle('navopen');
   render();
+  const tq = new URLSearchParams(location.search).get('turno'); if (tq) { history.replaceState(null, '', location.pathname); try { await apptSheet(Number(tq)); } catch (e) {} }
   setInterval(async () => { try { const r = await API.call('runJobs'); if (r.length && meta.mode === 'demo') { toast(`${r.length} aviso(s) procesado(s)`); } } catch (e) {} }, 60000);
 } };
