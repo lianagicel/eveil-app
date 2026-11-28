@@ -39,6 +39,10 @@ export function extend6(E) {
     if (rm && JSON.parse(rm.value).startsWith('¡Gracias por venir hoy')) E.setSetting('review_message', '¡Hola, {nombre}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}');
     E.ensureCareSeed();
     // Mensajes v2 (voz Éveil): se reemplazan sólo los que nadie editó
+    if (!S().held_fix1) { // arreglo: avisos de turnos pagos que se descartaron por error
+      for (const m of all(`SELECT e.id FROM emails e JOIN appointments a ON a.id=e.appointment_id WHERE e.status='omitido' AND e.kind IN ('turno_reservado','notifica_admin') AND a.deleted_at IS NULL AND a.status IN ('confirmado','realizado') AND a.start_min>? AND e.created_at>?`, [E.now(), E.now() - 3 * 1440]))
+        run(`UPDATE emails SET status='espera_sena' WHERE id=?`, [m.id]);
+      E.setSetting('held_fix1', true); }
     if (!S().msgs_v2) { const m = S().messages || {};
       for (const [k, v1] of Object.entries(MSGS_V1)) if (m[k] && MESSAGES[k] && m[k].text === v1.text && (m[k].subject || '') === v1.subject) m[k] = { ...m[k], subject: MESSAGES[k].subject, text: MESSAGES[k].text, title: MESSAGES[k].title };
       E.setSetting('messages', m); E.setSetting('msgs_v2', true); }
@@ -49,15 +53,18 @@ export function extend6(E) {
   const queue0 = E.queueEmail;
   E.queueEmail = (key, apptId) => {
     const ok = queue0(key, apptId); if (!ok || !HOLD.has(key)) return ok;
-    const a = get('SELECT status FROM appointments WHERE id=?', [apptId]);
+    const a = get('SELECT status, booked_by FROM appointments WHERE id=?', [apptId]);
+    // el aviso al estudio de un turno cargado por el equipo sale en el momento (aunque falte la seña)
+    if (key === 'notifica_admin' && a && a.booked_by !== 'cliente') return ok;
     if (a && a.status === 'pendiente_sena') run(`UPDATE emails SET status='espera_sena' WHERE id=(SELECT MAX(id) FROM emails WHERE appointment_id=? AND kind=?)`, [apptId, key]);
     return ok;
   };
   E.releaseHeldEmails = () => {
     let n = 0;
     for (const m of all(`SELECT e.id, e.kind, e.appointment_id, a.status, a.deleted_at, a.start_min FROM emails e LEFT JOIN appointments a ON a.id=e.appointment_id WHERE e.status='espera_sena'`)) {
-      if (!m.status || m.deleted_at || !['pendiente_sena', 'confirmado'].includes(m.status) || m.start_min <= E.now()) { run(`UPDATE emails SET status='omitido' WHERE id=?`, [m.id]); continue; }
-      if (m.status !== 'confirmado') continue;
+      // se descarta sólo si el turno se borró, se canceló o ya pasó; si quedó pago (confirmado o ya marcado como realizado) sale
+      if (!m.status || m.deleted_at || ['cancelado', 'ausente'].includes(m.status) || m.start_min <= E.now()) { run(`UPDATE emails SET status='omitido' WHERE id=?`, [m.id]); continue; }
+      if (m.status === 'pendiente_sena') continue;
       const r = E.renderMsg(m.kind, m.appointment_id); run('UPDATE emails SET subject=?, body=?, status=? WHERE id=?', [r.subject, r.text, S().email_live ? 'pendiente' : 'sin_configurar', m.id]); n++;
     }
     return n;
