@@ -62,6 +62,37 @@ export function extend6(E) {
     }
     return n;
   };
+  // Aviso al estudio de cada reserva confirmada (asunto pensado para la notificación del celular)
+  E.adminEmail = apptId => {
+    const a = E.getAppt(apptId); if (!a) return null; const st = S(); const h = x => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const m = E.apptMoney(a), svcs = E.apptServices(a).map(s => s.name).join(' + '), who = [a.first_name, a.last_name].filter(Boolean).join(' ').trim() || 'Clienta';
+    const dur = a.end_min - a.start_min, dd = a.date.split('-'), short = `${longDay(a.date).split(' ')[0].slice(0, 3)} ${dd[2]}/${dd[1]} ${a.time}`;
+    const pay = get(`SELECT amount, method FROM payments WHERE appointment_id=? AND kind='sena' ORDER BY id DESC LIMIT 1`, [a.id]);
+    const via = pay ? (E.accountName ? E.accountName(pay.method) : pay.method) : (a.deposit_method || '');
+    const prev = get(`SELECT COUNT(*) n FROM appointments WHERE client_id=? AND id<>? AND deleted_at IS NULL AND status IN ('realizado','confirmado','pendiente_sena')`, [a.client_id, a.id]).n;
+    const origin = a.booked_by === 'cliente' ? (a.source === 'whatsapp' ? 'Reservó por WhatsApp' : 'Reservó desde la web') : 'Cargado en el panel';
+    const base = (st.public_url || '').replace(/\/$/, ''), phone = String(a.phone || '').replace(/\D/g, '');
+    const subject = `🗓️ Nueva reserva: ${who} · ${short} · ${a.pro_name}`;
+    const row = (k, v) => `<tr><td style="padding:9px 0;border-top:1px solid #EFEAE3;color:#8A8578;width:110px;vertical-align:top">${k}</td><td style="padding:9px 0;border-top:1px solid #EFEAE3">${v}</td></tr>`;
+    const senaTxt = m.paid > 0 ? `<b>${money(m.paid)}</b>${via ? ' por ' + h(via) : ''}<br><span style="font-size:13px;color:#8A8578">${m.balance > 0 ? 'Resta abonar ' + money(m.balance) + ' en el local' : 'Pagó el total'}</span>` : a.deposit_amount > 0 ? 'Pendiente' : 'Sin seña';
+    const badge = a.status === 'confirmado' ? (m.paid > 0 ? '✓ Reserva confirmada · seña pagada' : '✓ Reserva confirmada') : '⏳ Esperando seña';
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(subject)}</title></head><body style="margin:0;padding:0;background:#F5F0EA">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F0EA"><tr><td align="center" style="padding:28px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;color:#2E3440">
+<tr><td align="center" style="padding:0 0 18px"><div style="font-family:Georgia,'Times New Roman',serif;font-size:24px;letter-spacing:9px">ÉVEIL</div><div style="font-size:11px;letter-spacing:3px;color:#8A8578;text-transform:uppercase;margin-top:4px">Aviso para el equipo</div></td></tr>
+<tr><td style="background:#fff;border-radius:14px;padding:26px 26px 22px;border-top:3px solid #6B6B3B">
+<div style="display:inline-block;background:#EEF0E4;color:#4E5A22;font-size:12px;font-weight:600;padding:5px 11px;border-radius:999px">${badge}</div>
+<div style="font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:1.25;margin:14px 0 4px">${h(who)}</div><div style="font-size:14px;color:#8A8578;margin-bottom:18px">${origin}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:15px;line-height:1.5">
+${row('Cuándo', `<b>${h(longDay(a.date))} · ${a.time} hs</b>`)}${row('Servicio', `${h(svcs)}<br><span style="font-size:13px;color:#8A8578">${dur} min</span>`)}${row('Con', h(a.pro_name))}${row('Seña', senaTxt)}${row('Clienta', prev ? `Ya vino antes <span style="font-size:13px;color:#8A8578">· ${prev} turno${prev > 1 ? 's' : ''} previo${prev > 1 ? 's' : ''}</span>` : 'Nueva 🌱 <span style="font-size:13px;color:#8A8578">· primera vez en Éveil</span>')}
+</table><table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:20px"><tr>
+<td style="padding-right:8px"><a href="${h(base + '/?turno=' + a.id)}" style="display:inline-block;background:#6B6B3B;color:#fff;text-decoration:none;padding:12px 20px;border-radius:999px;font-size:14px">Ver en el panel</a></td>
+${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;background:#fff;color:#4E5A22;text-decoration:none;padding:11px 18px;border-radius:999px;font-size:14px;border:1px solid #6B6B3B">Escribirle por WhatsApp</a></td>` : ''}
+</tr></table></td></tr>
+<tr><td align="center" style="padding:18px 10px 0;font-size:12px;line-height:1.6;color:#8A8578">Te llega porque este mail está cargado en Configuración → Asistente y WhatsApp.</td></tr>
+</table></td></tr></table></body></html>`;
+    const text = `${badge}\n${who} · ${origin}\nCuándo: ${longDay(a.date)} ${a.time} hs\nServicio: ${svcs} (${dur} min)\nCon: ${a.pro_name}\nSeña: ${m.paid > 0 ? money(m.paid) + (via ? ' por ' + via : '') : 'pendiente'}\nVer en el panel: ${base}/?turno=${a.id}`;
+    return { subject, html, text };
+  };
   // Diseño del mail (colores de la web): el texto sigue siendo editable desde el panel
   E.emailHtml = ({ subject = '', text = '' }) => {
     const st = S(); const h = x => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
