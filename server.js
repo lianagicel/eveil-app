@@ -11,6 +11,7 @@ import { createLia, anthropicClient } from './src/lia.js';
 import { waConfig, waReady, verifySignature, verifyYCloud, parseWebhook, parseEchoes, sendWhatsApp, downloadMedia, ycPhoneNumbers, ycWebhooks, ycCreateWebhook, ycTemplates, ycCreateTemplate } from './src/whatsapp.js';
 import { runScenarios } from './src/scenarios.js';
 import { gcalConfig, createGcal, syncPending } from './src/gcal.js';
+import { createGcalOAuth } from './src/gcal-oauth.js';
 import { callAs, userInfo, PERMS, ROLE_PRESETS } from './src/access.js';
 import { importLegacy } from './src/legacy.js';
 import { arcaConfig, createArca } from './src/arca.js';
@@ -123,6 +124,10 @@ if (!waReady(wa)) E.setSetting('wa_live', false);
 const aiKey = env.AI_API_KEY || env.ANTHROPIC_API_KEY || '';
 const ai = aiKey ? anthropicClient({ apiKey: aiKey, model: env.AI_MODEL || 'claude-sonnet-5-5' }) : null;
 if (!ai) E.setSetting('ai_enabled', false);
+// Google Calendar por persona (cada una conecta el suyo desde el panel)
+const gcalOCfg = { clientId: SEC.gcal_client_id || '', clientSecret: SEC.gcal_client_secret || '' };
+if (!SEC.gcal_state_key) { const s0 = readSecrets(); s0.gcal_state_key = crypto.randomBytes(24).toString('hex'); writeSecrets(s0); SEC.gcal_state_key = s0.gcal_state_key; }
+const gcalO = createGcalOAuth(E, { cfg: gcalOCfg, publicUrl: () => (E.settings().public_url || '').replace(/\/$/, ''), secret: SEC.gcal_state_key, log: m => console.log(m) });
 const lia = createLia(E, { ai, log: m => console.log('[asistente]', m), hooks: { mpLink: tok => mpLink(tok) } });
 const gcfg = gcalConfig(); const gcal = gcfg.enabled ? createGcal(gcfg) : null;
 let gsyncing = false;
@@ -153,7 +158,7 @@ async function flushEmails() {
   try { for (const m of E.pendingEmails()) {
     if (E.db.run(`UPDATE emails SET status='enviando' WHERE id=? AND status='pendiente'`, [m.id]).changes !== 1) continue;
     try { const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + emailCfg.key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: emailCfg.from, to: [m.to_addr], subject: m.subject, text: m.body, ...(m.kind === 'notifica_admin' ? {} : { html: E.emailHtml({ subject: m.subject, text: m.body }) }) }) });
+        body: JSON.stringify(m.kind === 'notifica_admin' && m.appointment_id && E.adminEmail(m.appointment_id) ? (x => ({ from: emailCfg.from, to: [m.to_addr], subject: x.subject, text: x.text, html: x.html }))(E.adminEmail(m.appointment_id)) : { from: emailCfg.from, to: [m.to_addr], subject: m.subject, text: m.body, html: E.emailHtml({ subject: m.subject, text: m.body }) }) });
       E.emailDone(m.id, r.ok, r.ok ? null : (await r.text()).slice(0, 300)); } catch (e) { E.emailDone(m.id, false, e.message); }
   } } finally { mailing = false; }
 }
@@ -171,7 +176,7 @@ async function flushStaffAlerts() {
     } catch (e) { E.staffAlertDone(a.id, false, e.message); }
   } } finally { alerting = false; }
 }
-function tick() { try { const r = E.runJobs(); if (r.length) console.log('[worker]', r); E.autoCash(); E.releaseHeldEmails(); flushOutbox(); flushEmails(); flushStaffAlerts(); syncCalendars(); } catch (e) { console.error('[worker]', e); } }
+function tick() { try { const r = E.runJobs(); if (r.length) console.log('[worker]', r); E.autoCash(); E.releaseHeldEmails(); flushOutbox(); gcalO.syncAll().catch(e => console.error('[gcal]', e.message)); flushEmails(); flushStaffAlerts(); syncCalendars(); } catch (e) { console.error('[worker]', e); } }
 setInterval(tick, 60_000); tick();
 
 // ---- API del panel: todo pasa por los permisos de src/access.js ----
@@ -212,7 +217,18 @@ async function rpc(method, args, user) {
     if (method === 'emitInvoice') return emitInvoice(args[0], user.name || 'staff');
     const { from, to } = args[0]; if (!mpCfg.token) return { configured: false, ...E.mpReconcile({ from, to, mp: [] }) };
     return { configured: true, ...E.mpReconcile({ from, to, mp: await mpSearch(from, to) }) }; }
+  if (method === 'gcalMine') return gcalO.status(user.id);
+  if (method === 'gcalConnectUrl') return { url: gcalO.authUrl(user.id) };
+  if (method === 'gcalDisconnect') return gcalO.disconnect(user.id);
   if (admin) {
+    if (method === 'gcalOAuthStatus') return { configured: gcalO.ready(), redirect: gcalO.redirect(), users: gcalO.listAll() };
+    if (method === 'saveGcalOAuth') { const { clientId, clientSecret, remove } = args[0] || {}; const s = readSecrets();
+      if (remove) { delete s.gcal_client_id; delete s.gcal_client_secret; gcalOCfg.clientId = ''; gcalOCfg.clientSecret = ''; writeSecrets(s); return { configured: false }; }
+      const id = String(clientId || '').trim(), sec = String(clientSecret || '').trim();
+      if (id) { if (!/\.apps\.googleusercontent\.com$/.test(id)) throw new Error('El ID de cliente termina en .apps.googleusercontent.com. Copialo completo.'); s.gcal_client_id = id; gcalOCfg.clientId = id; }
+      if (sec) { s.gcal_client_secret = sec; gcalOCfg.clientSecret = sec; }
+      if (!gcalOCfg.clientId || !gcalOCfg.clientSecret) throw new Error('Faltan el ID de cliente o el secreto.');
+      writeSecrets(s); return { configured: true }; }
     if (method === 'importLegacy') return importLegacy(E, args[0].files, { wipe: !!args[0].wipe });
     if (method === 'status') return status();
     // ---- WhatsApp por YCloud (coexistencia con la app del celular del local) ----
@@ -391,6 +407,12 @@ http.createServer(async (req, res) => {
       if (!u || !checkPin(password ?? pin, u.pin_hash)) { t.n++; loginTries.set(ip, t); return send(res, 401, { error: 'Usuario o contraseña incorrectos' }); }
       const token = crypto.randomBytes(32).toString('hex'); E.createSession(token, u.id);
       return send(res, 200, { token, me: userInfo(E, u) });
+    }
+    if (req.method === 'GET' && url.pathname === '/oauth/google') {
+      const page = (t, ok) => `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google Calendar · Éveil</title></head><body style="margin:0;background:#F5F0EA;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#2E3440"><div style="max-width:420px;margin:15vh auto;background:#fff;border-radius:14px;padding:28px;text-align:center;border-top:3px solid #C4A27A"><div style="font-family:Georgia,serif;letter-spacing:8px;font-size:22px">ÉVEIL</div><p style="font-size:${ok ? 20 : 16}px;margin:18px 0">${t}</p><a href="/" style="display:inline-block;background:#6B6B3B;color:#fff;text-decoration:none;padding:12px 24px;border-radius:999px">Volver al panel</a></div></body></html>`;
+      try { const r = await gcalO.callback(Object.fromEntries(url.searchParams)); setImmediate(() => gcalO.syncAll().catch(() => {}));
+        return send(res, 200, page(`¡Listo${r.name ? ', ' + String(r.name).replace(/[<>&]/g, '') : ''}! 📅<br><span style="font-size:15px">En unos minutos vas a ver el calendario <b>Éveil · Turnos</b> en tu Google Calendar${r.email ? ' (' + String(r.email).replace(/[<>&]/g, '') + ')' : ''}.</span>`, true), 'text/html; charset=utf-8');
+      } catch (e) { return send(res, 200, page('No se pudo conectar: ' + String(e.message).replace(/[<>&]/g, '')), 'text/html; charset=utf-8'); }
     }
     if (req.method === 'POST' && url.pathname === '/cron/run') {
       if (PANEL_KEY && req.headers['x-panel-key'] !== PANEL_KEY) return send(res, 401, { error: 'Clave incorrecta' });
