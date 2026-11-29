@@ -88,11 +88,19 @@ export function createGcalOAuth(E, { cfg, publicUrl, secret, fetchImpl = globalT
     const sena = a.deposit_amount > 0 ? (a.deposit_paid || a.status !== 'pendiente_sena' ? 'Seña: pagada ✓' : 'Seña: pendiente') : '';
     const end = a.end_min - a.start_min;
     const endDate = a.date; // los turnos no cruzan la medianoche
-    return { summary: `${who} · ${svcs}${admin ? ' · ' + a.pro_name : ''}`,
+    const mark = a.status === 'pendiente_sena' ? '⏳ ' : a.status === 'realizado' ? '✓ ' : '';
+    return { summary: `${mark}${who} · ${svcs}${admin ? ' · ' + a.pro_name : ''}`,
       description: [svcs, 'Con ' + a.pro_name, sena, a.team_notes ? 'Nota: ' + a.team_notes : '', '', 'Se actualiza solo desde el panel de Éveil.'].filter((x, i) => x || i === 4).join('\n'),
       start: { dateTime: iso(a.date, a.start_min), timeZone: TZ }, end: { dateTime: iso(endDate, a.start_min + end), timeZone: TZ },
-      colorId: a.status === 'realizado' ? '8' : a.status === 'pendiente_sena' ? '5' : '2', reminders: { useDefault: false, overrides: [] }, transparency: 'opaque',
+      colorId: proColor(a.pro_id), reminders: { useDefault: false, overrides: [] }, transparency: 'opaque',
       extendedProperties: { private: { eveil: String(a.id) } } };
+  }
+  // Un color por profesional (colores de Google Calendar 1–11); se eligen en Configuración → Google Calendar
+  const DEF = ['3', '2', '6', '7', '4', '9', '10', '5', '1', '11'];
+  function proColor(proId) {
+    const set = (E.settings().gcal_colors || {})[proId]; if (set) return String(set);
+    const ids = db.all('SELECT id FROM professionals ORDER BY id').map(r => r.id); const i = ids.indexOf(proId);
+    return DEF[(i < 0 ? 0 : i) % DEF.length];
   }
   const hashOf = ev => crypto.createHash('sha1').update(JSON.stringify(ev)).digest('hex');
 
@@ -132,5 +140,5 @@ export function createGcalOAuth(E, { cfg, publicUrl, secret, fetchImpl = globalT
       }
     } finally { busy = false; }
   }
-  return { ready, authUrl, callback, status, disconnect, listAll, syncAll, redirect, _eventFor: eventFor, _wanted: wanted };
+  return { ready, authUrl, callback, status, disconnect, listAll, syncAll, redirect, proColor, _eventFor: eventFor, _wanted: wanted };
 }
