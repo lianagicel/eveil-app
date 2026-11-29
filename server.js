@@ -221,7 +221,8 @@ async function rpc(method, args, user) {
   if (method === 'gcalConnectUrl') return { url: gcalO.authUrl(user.id) };
   if (method === 'gcalDisconnect') return gcalO.disconnect(user.id);
   if (admin) {
-    if (method === 'gcalOAuthStatus') return { configured: gcalO.ready(), redirect: gcalO.redirect(), users: gcalO.listAll() };
+    if (method === 'gcalOAuthStatus') return { configured: gcalO.ready(), redirect: gcalO.redirect(), users: gcalO.listAll(), colors: E.db.all('SELECT id, name FROM professionals WHERE active=1 ORDER BY id').map(p => ({ id: p.id, name: p.name, color: gcalO.proColor(p.id) })) };
+    if (method === 'saveGcalColor') { const { proId, color } = args[0] || {}; if (!/^(1[01]?|[2-9])$/.test(String(color))) throw new Error('Color inválido'); const c = { ...(E.settings().gcal_colors || {}) }; c[Number(proId)] = String(color); E.setSetting('gcal_colors', c); return { ok: true }; }
     if (method === 'saveGcalOAuth') { const { clientId, clientSecret, remove } = args[0] || {}; const s = readSecrets();
       if (remove) { delete s.gcal_client_id; delete s.gcal_client_secret; gcalOCfg.clientId = ''; gcalOCfg.clientSecret = ''; writeSecrets(s); return { configured: false }; }
       const id = String(clientId || '').trim(), sec = String(clientSecret || '').trim();
