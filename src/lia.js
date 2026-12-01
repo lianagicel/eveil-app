@@ -116,6 +116,8 @@ export function makeTools(E, convId) {
 }
 
 // ---------- Agente local (sin IA externa) ----------
+const CATS = [['manos', /\s(manos?|unas|una|manicur\w*|esmaltad\w*)\s/, 'manos'], ['pies', /\s(pies?|pedicur\w*)\s/, 'pies'], ['cejas', /\s(cejas?)\s/, 'cejas'],
+  ['pestanas', /\s(pestanas?)\s/, 'pestañas'], ['cosmetologia', /\s(facial\w*|faciales|cosmet\w*|limpieza de cutis)\s/, 'faciales'], ['combos', /\s(combos?)\s/, 'combos']];
 function localAgent(E, convId, text) {
   const T = makeTools(E, convId); const S = E.settings();
   const conv = E.getConv(convId); const st = conv.state; let c = E.getClient(conv.client_id);
@@ -171,10 +173,26 @@ function localAgent(E, convId, text) {
   }
   if (THINK.test(t)) { save({ thinking: true }); if (!S.followup_after_think) E.cancelConsulta(convId, 'dijo que lo iba a pensar'); return 'Obvio, pensalo tranqui 😊 Cuando te decidas, escribime y te lo agendo al toque.'; }
 
-  const choice = parseChoice(text, st.offered);
+  // Eligió un servicio de la lista de una categoría (por número)
+  let picked = null;
+  if (st.catMenu && st.catMenu.length) { const m = /^\s*(?:el |la |opcion |nro |n )?(\d{1,2})\s*$/.exec(t); if (m && st.catMenu[Number(m[1]) - 1]) picked = E.listServices().find(x => x.id === st.catMenu[Number(m[1]) - 1]) || null; }
+
+  const choice = picked ? null : parseChoice(text, st.offered);
   if (choice) return bookText(T.reservar(st.offered.indexOf(choice) + 1));
 
-  const svc = matchService(E, text), pro = matchPro(E, text), dt = parseDate(text, today), part = parsePart(text);
+  const onlyCat = /^(quiero |para |hacerme |me quiero hacer )?(las |los |la |el )?(manos?|unas|pies?|cejas?|pestanas?|faciales?|combos?)$/.test(t.trim());
+  const svc0 = picked || (onlyCat ? null : matchService(E, text)), pro = matchPro(E, text), dt = parseDate(text, today), part = parsePart(text);
+  // Pidió una categoría (manos, pies, cejas, pestañas…): le mostramos los servicios con precio para que elija
+  const cat = !svc0 && CATS.find(([, re]) => re.test(' ' + t + ' '));
+  if (cat) {
+    const opts = E.listServices().filter(x => x.category === cat[0] && x.price > 0).slice(0, 12);
+    if (opts.length === 1) picked = opts[0];
+    else if (opts.length) { save({ catMenu: opts.map(x => x.id), offered: [], unknown: 0, ...(pro ? { proId: pro.id } : {}) });
+      const eff = x => money(Math.round(x.price * (100 - S.cash_discount) / 100));
+      return `¡Dale! En ${cat[2]} tenemos:\n\n` + opts.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${eff(x)} en efectivo)`).join('\n') + `\n\n¿Cuál te gustaría? Contestame con el número o el nombre y te paso horarios 😊`; }
+  }
+  const svc = svc0 || picked;
+  if (svc && st.catMenu) save({ catMenu: null });
   const q = { profesional: pro?.name || null, fecha: dt?.date || null, desde: dt?.fromDate || null, momento: part };
   if (svc && /(diferencia|que me conviene|cual me conviene|me conviene|o el|o la|vs|versus)/.test(t)) {
     const many = E.listServices().filter(x => x.description && (x.aliases + ',' + x.name).split(',').map(norm).filter(Boolean).some(al => (' ' + t + ' ').includes(' ' + al + ' ') || (' ' + t + ' ').includes(' ' + al + '?')));
