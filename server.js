@@ -135,6 +135,16 @@ let gsyncing = false;
 async function syncCalendars() { if (!gcal || gsyncing) return; gsyncing = true; try { await syncPending(E, gcal); } finally { gsyncing = false; } }
 
 // ---- envío real (sólo si WhatsApp está habilitado) ----
+// Plantillas aprobadas por Meta (se revisan cada 10 min). Mientras una no esté aprobada, ese mensaje no se manda
+// y el panel sigue mostrando los recordatorios para mandar a mano.
+let tplCache = { at: 0, ok: null };
+async function approvedTemplates() {
+  if (wa.provider !== 'ycloud' || !waReady(wa)) return null;
+  if (tplCache.ok && Date.now() - tplCache.at < 10 * 60e3) return tplCache.ok;
+  try { const list = await ycTemplates(wa); tplCache = { at: Date.now(), ok: new Set(list.filter(t => t.status === 'APPROVED' && t.language === wa.templateLang).map(t => t.name)) };
+    E.setSetting('wa_tpl_recordatorio', tplCache.ok.has('eveil_recordatorio')); } catch (e) { console.error('[plantillas]', e.message); }
+  return tplCache.ok;
+}
 async function flushOutbox() {
   if (flushing) return; flushing = true;
   try {
@@ -142,6 +152,7 @@ async function flushOutbox() {
     for (const m of pending) {
       if (E.db.run(`UPDATE messages SET status='enviando' WHERE id=? AND status='pendiente_envio'`, [m.id]).changes !== 1) continue;
       if (!waReady(wa) || !E.settings().wa_live) { E.db.run(`UPDATE messages SET status='simulado' WHERE id=?`, [m.id]); continue; }
+      if (m.template && wa.provider === 'ycloud') { const ok = await approvedTemplates(); if (ok && !ok.has(m.template)) { E.db.run(`UPDATE messages SET status='simulado', body=body||? WHERE id=?`, ['\n[no se envió: Meta todavía no aprobó este mensaje automático]', m.id]); continue; } }
       if (!E.waTestAllowed(m.phone)) { E.db.run(`UPDATE messages SET status='simulado', body=body||? WHERE id=?`, ['\n[modo prueba: no se envió]', m.id]); continue; }
       try {
         const img = m.media_id ? `${E.settings().public_url}/media/${m.media_id}?k=${mediaSig(m.media_id)}` : null;
@@ -170,7 +181,7 @@ async function flushStaffAlerts() {
   try { for (const a of E.pendingStaffAlerts()) {
     if (E.db.run(`UPDATE staff_alerts SET status='enviando' WHERE id=? AND status='pendiente'`, [a.id]).changes !== 1) continue;
     try {
-      if (a.channel === 'whatsapp') { if (!waReady(wa) || !E.settings().wa_live) { E.staffAlertDone(a.id, false, 'WhatsApp no conectado'); continue; } await sendWhatsApp(wa, a.to_addr, { template: a.template, params: JSON.parse(a.params || '[]') }); E.staffAlertDone(a.id, true); }
+      if (a.channel === 'whatsapp') { if (wa.provider === 'ycloud') { const ok = await approvedTemplates(); if (ok && !ok.has(a.template)) { E.staffAlertDone(a.id, false, 'Plantilla pendiente de aprobación'); continue; } } if (!waReady(wa) || !E.settings().wa_live) { E.staffAlertDone(a.id, false, 'WhatsApp no conectado'); continue; } await sendWhatsApp(wa, a.to_addr, { template: a.template, params: JSON.parse(a.params || '[]') }); E.staffAlertDone(a.id, true); }
       else { if (!emailCfg.key) { E.staffAlertDone(a.id, false, 'Email no configurado'); continue; }
         const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + emailCfg.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: emailCfg.from, to: [a.to_addr], subject: 'Reclamo de una clienta · Éveil', text: a.text }) });
         E.staffAlertDone(a.id, r.ok, r.ok ? null : (await r.text()).slice(0, 300)); }
