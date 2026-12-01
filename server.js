@@ -121,14 +121,15 @@ const emailCfg = { key: env.EMAIL_API_KEY || SEC.email_key || '', from: env.EMAI
 E.setSetting('email_live', !!(emailCfg.key && emailCfg.from));
 if (!waReady(wa)) E.setSetting('wa_live', false);
 
-const aiKey = env.AI_API_KEY || env.ANTHROPIC_API_KEY || '';
-const ai = aiKey ? anthropicClient({ apiKey: aiKey, model: env.AI_MODEL || 'claude-sonnet-5-5' }) : null;
-if (!ai) E.setSetting('ai_enabled', false);
+// IA: la clave puede venir del entorno o cargarse desde el panel (queda sólo en secrets.json)
+let ai = null;
+const setAi = key => { ai = key ? anthropicClient({ apiKey: key, model: env.AI_MODEL || 'claude-sonnet-5-5' }) : null; if (!ai) E.setSetting('ai_enabled', false); };
+setAi(env.AI_API_KEY || env.ANTHROPIC_API_KEY || SEC.ai_key || '');
 // Google Calendar por persona (cada una conecta el suyo desde el panel)
 const gcalOCfg = { clientId: SEC.gcal_client_id || '', clientSecret: SEC.gcal_client_secret || '' };
 if (!SEC.gcal_state_key) { const s0 = readSecrets(); s0.gcal_state_key = crypto.randomBytes(24).toString('hex'); writeSecrets(s0); SEC.gcal_state_key = s0.gcal_state_key; }
 const gcalO = createGcalOAuth(E, { cfg: gcalOCfg, publicUrl: () => (E.settings().public_url || '').replace(/\/$/, ''), secret: SEC.gcal_state_key, log: m => console.log(m) });
-const lia = createLia(E, { ai, log: m => console.log('[asistente]', m), hooks: { mpLink: tok => mpLink(tok) } });
+const lia = createLia(E, { getAi: () => ai, log: m => console.log('[asistente]', m), hooks: { mpLink: tok => mpLink(tok) } });
 const gcfg = gcalConfig(); const gcal = gcfg.enabled ? createGcal(gcfg) : null;
 let gsyncing = false;
 async function syncCalendars() { if (!gcal || gsyncing) return; gsyncing = true; try { await syncPending(E, gcal); } finally { gsyncing = false; } }
@@ -288,6 +289,14 @@ async function rpc(method, args, user) {
       writeSecrets(s); E.setSetting('mp_live', true); E.setSetting('mp_enabled', true);
       return { configured: true, account: s.mp_account || null, test: /^TEST-/.test(mpCfg.token) };
     }
+    if (method === 'saveAiKey') {
+      const { key, remove } = args[0] || {}; const s = readSecrets();
+      if (remove) { delete s.ai_key; writeSecrets(s); setAi(env.AI_API_KEY || env.ANTHROPIC_API_KEY || ''); return { configured: !!ai }; }
+      const k = String(key || '').trim(); if (!/^sk-ant-[\w-]{20,}$/.test(k)) throw new Error('Eso no parece una clave de Anthropic. Empieza con sk-ant-.');
+      const r = await fetch('https://api.anthropic.com/v1/models', { headers: { 'x-api-key': k, 'anthropic-version': '2023-06-01' } });
+      if (r.status === 401 || r.status === 403) throw new Error('Anthropic no aceptó esa clave. Copiala de nuevo, completa.');
+      s.ai_key = k; writeSecrets(s); setAi(k); E.setSetting('ai_enabled', true); return { configured: true };
+    }
     if (method === 'emailCredStatus') {
       let domains = null; if (emailCfg.key) { try { const r = await fetch('https://api.resend.com/domains', { headers: { Authorization: 'Bearer ' + emailCfg.key } }); if (r.ok) domains = ((await r.json()).data || []).map(d => ({ name: d.name, status: d.status })); } catch {} }
       return { configured: !!(emailCfg.key && emailCfg.from), from: emailCfg.from || null, fromEnv: !!env.EMAIL_API_KEY, domains }; }
@@ -314,7 +323,7 @@ async function rpc(method, args, user) {
     if (method === 'saveSettings') {
       const s = { ...args[0] };
       if (s.wa_live && !waReady(wa)) throw new Error('WhatsApp todavía no está conectado (Configuración → Asistente y WhatsApp → Conectar YCloud)');
-      if (s.ai_enabled && !ai) throw new Error('Falta AI_API_KEY en el servidor');
+      if (s.ai_enabled && !ai) throw new Error('Primero cargá la clave de la IA (Configuración → Asistente y WhatsApp → IA).');
       if (s.mp_enabled && !mpCfg.token) throw new Error('Falta MP_ACCESS_TOKEN (credencial de Mercado Pago) en el servidor');
       delete s.sim_now; delete s.email_live; delete s.mp_live; return E.saveSettings(s);
     }
