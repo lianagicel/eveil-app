@@ -575,7 +575,7 @@ export function createEngine(db, opts = {}) {
       (SELECT body FROM messages m WHERE m.conversation_id=v.id ORDER BY id DESC LIMIT 1) AS last_body
       FROM conversations v JOIN clients c ON c.id=v.client_id ORDER BY v.updated_at DESC`).map(v => ({ ...v, state: undefined, name: [v.first_name, v.last_name].filter(Boolean).join(' ') || v.wa_profile || '+' + v.phone }));
   E.handoff = (convId, reason) => { run('UPDATE conversations SET paused=1, handoff_reason=?, attention=?, updated_at=? WHERE id=?', [reason, 'Derivada a recepción', E.now(), convId]); E.cancelConsulta(convId, 'recepción tomó el caso'); return true; };
-  E.resumeConv = convId => { run('UPDATE conversations SET paused=0, handoff_reason=NULL, attention=NULL WHERE id=?', [convId]); return true; };
+  E.resumeConv = convId => { run(`UPDATE conversations SET paused=0, handoff_reason=NULL, attention=NULL, state=json_set(COALESCE(state,'{}'), '$.unknown', 0) WHERE id=?`, [convId]); return true; };
   E.setAttention = (convId, text) => run('UPDATE conversations SET attention=? WHERE id=?', [text, convId]);
   E.staffSend = (convId, text) => { run('UPDATE conversations SET paused=1, attention=NULL WHERE id=?', [convId]); E.cancelConsulta(convId, 'recepción tomó el caso'); return E.sendToConv(convId, { text, author: 'recepcion' }); };
 

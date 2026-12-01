@@ -12,7 +12,7 @@ const GREET = /^(hola|buenas|buen dia|buenas tardes|buenas noches|holi|hey|que t
 const PAID = /(comprobante|transferi|te (pase|mande) la sena|ya (pague|sene|transferi)|pague la sena|ahi va la sena)/;
 
 export function matchService(E, text) {
-  const t = ' ' + norm(text) + ' ';
+  const t = ' ' + norm(text).replace(/[^a-z0-9ñ\s]/g, ' ').replace(/\s+/g, ' ') + ' ';
   let best = [], bestLen = 0;
   for (const s of E.listServices()) {
     for (const a of (s.aliases + ',' + s.name).split(',').map(norm).filter(Boolean)) {
@@ -21,11 +21,17 @@ export function matchService(E, text) {
       }
     }
   }
+  if (!best.length) for (const s of E.listServices()) { // 2da pasada: partes del nombre ("Volumen Light - Pestañas pelo por pelo" → "volumen light")
+    const parts = s.name.split(/\s+-\s+|\s*\(|\)\s*|\s*\+\s*/).map(x => norm(x).replace(/[^a-z0-9ñ\s]/g, ' ').replace(/\s+/g, ' ').trim()).filter(x => x && x.length >= 5 && !/^(pestanas|cejas|manos|pies|unas)$/.test(x));
+    for (const a of parts) if (t.includes(' ' + a + ' ')) { if (a.length > bestLen) { best = [s]; bestLen = a.length; } else if (a.length === bestLen && !best.includes(s)) best.push(s); }
+  }
   if (/\bnail art\b|\bdiseno|\bdibujo/.test(t) && !best.some(s => s.nail_art_level)) {
     const lvl = /avanzad|complej|3d|full|mucho detalle/.test(t) ? 3 : /medio|intermedi/.test(t) ? 2 : 1;
     const s = E.listServices().find(x => x.nail_art_level === lvl); if (s) return s;
   }
-  if (best.length > 1) { const wantFeet = /\bpies?\b|\bpedi/.test(t); return best.find(s => s.category === (wantFeet ? 'pies' : 'manos')) || best[0]; }
+  if (best.length > 1) { const wantFeet = /\bpies?\b|\bpedi/.test(t); const hf = best.find(s => s.category === (wantFeet ? 'pies' : 'manos')); if (hf) return hf;
+    const r = best[0]; Object.defineProperty(r, '_ties', { value: best, enumerable: false, configurable: true }); return r; }
+  if (best[0]) Object.defineProperty(best[0], '_ties', { value: null, enumerable: false, configurable: true });
   return best[0] || null;
 }
 export function matchPro(E, text) {
@@ -38,7 +44,7 @@ export function parseDate(text, today) {
   const t = norm(text);
   if (/\bhoy\b/.test(t)) return { date: today };
   if (/pasado manana/.test(t)) return { date: addDays(today, 2) };
-  if (/(^|[^a]\s|^)manana\b/.test(t) && !/(la|por la|a la) manana/.test(t)) return { date: addDays(today, 1) };
+  if ((/(^|[^a]\s|^)manana\b/.test(t) || /\b(para|de|turno|y) manana\b/.test(t)) && !/(^|\s)(la|por la|a la) manana/.test(t)) return { date: addDays(today, 1) };
   const m = t.match(/\b(\d{1,2})[\/-](\d{1,2})\b/);
   if (m) { const y = Number(today.slice(0, 4)); let d = `${y}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; if (d < today) d = `${y + 1}${d.slice(4)}`; return { date: d }; }
   const names = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
@@ -55,8 +61,8 @@ export function parseChoice(text, offered) {
   const tm = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(hs|h|horas)?\b/g);
   if (tm) for (const raw of tm) {
     const m = raw.match(/(\d{1,2})(?:[:.](\d{2}))?/); const hh = Number(m[1]), mm = Number(m[2] || 0);
-    if (hh < 7 || hh > 22) continue;
-    const hits = offered.filter(s => s.time === `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
+    let hh2 = hh; if (hh >= 1 && hh <= 8) hh2 = hh + 12; if (hh2 < 7 || hh2 > 22) continue;
+    const hits = offered.filter(s => s.time === `${String(hh2).padStart(2, "0")}:${String(mm).padStart(2, "0")}`);
     if (hits.length === 1) return hits[0];
   }
   for (const s of offered) if (new RegExp('\\b' + norm(WD[weekday(s.date)]) + '\\b').test(t) && offered.filter(o => weekday(o.date) === weekday(s.date)).length === 1) return s;
@@ -116,7 +122,7 @@ export function makeTools(E, convId) {
 }
 
 // ---------- Agente local (sin IA externa) ----------
-const CATS = [['manos', /\s(manos?|unas|una|manicur\w*|esmaltad\w*)\s/, 'manos'], ['pies', /\s(pies?|pedicur\w*)\s/, 'pies'], ['cejas', /\s(cejas?)\s/, 'cejas'],
+const CATS = [['manos', /\s(manos?|unas|manicur\w*|esmaltad\w*)\s/, 'manos'], ['pies', /\s(pies?|pedicur\w*)\s/, 'pies'], ['cejas', /\s(cejas?)\s/, 'cejas'],
   ['pestanas', /\s(pestanas?)\s/, 'pestañas'], ['cosmetologia', /\s(facial\w*|faciales|cosmet\w*|limpieza de cutis)\s/, 'faciales'], ['combos', /\s(combos?)\s/, 'combos']];
 function localAgent(E, convId, text) {
   const T = makeTools(E, convId); const S = E.settings();
@@ -162,6 +168,18 @@ function localAgent(E, convId, text) {
     if (st.pendingSlot) { const idx = (st.offered || []).findIndex(s => s.start === st.pendingSlot.start && s.proId === st.pendingSlot.proId); return bookText(T.reservar(idx + 1)); }
     return `¡Gracias, ${nm.first_name}! 💛`;
   }
+  // Cancelar / reprogramar: se avisa al equipo con la política de 48 h
+  if (/(cancel\w*|no (voy a |)(poder |puedo )(ir|llegar|asistir|venir)|no voy a (ir|poder ir|llegar)|no llego|reprogram\w*|(cambiar|mover|pasar|correr) (el|mi) turno|cambio de turno|otro dia mi turno)/.test(t)) {
+    const nx = E.db.get(`SELECT id FROM appointments WHERE client_id=? AND status IN ('pendiente_sena','confirmado') AND deleted_at IS NULL AND (date>? OR (date=? AND start_min>=?)) ORDER BY date, start_min LIMIT 1`, [conv.client_id, today, today, E.now() - 60]);
+    if (nx) { const a = E.getAppt(nx.id); const hrs = (a.start_min - E.now()) / 60; const svcs = (E.apptServices ? E.apptServices(a) : []).map(x => lc(x.name || x)).join(' + ') || 'tu turno';
+      const hh = String(a.time).replace(/:00$/, ''); const cuando = a.date === today ? `hoy a las ${hh}` : a.date === addDays(today, 1) ? `mañana a las ${hh}` : `el ${prettyDate(a.date)} a las ${hh}`;
+      E.handoff(convId, `Quiere cancelar o cambiar su turno de ${cuando}`); save({ unknown: 0, serviceId: null, offered: [] });
+      return `Uh, qué pena 😕 Ya les aviso a las chicas por tu turno de ${svcs} ${cuando}. ` + (a.status === 'confirmado' ? (hrs < 48 ? 'Te cuento que, como faltan menos de 48 h, por nuestras políticas la seña no se puede pasar a otro turno. ' : 'Como avisás con más de 48 h, la seña te queda para el nuevo turno 💛 ') : '') + '¿Qué día te vendría bien para reprogramarlo? Una de las chicas te confirma por acá.'; }
+    E.handoff(convId, 'Quiere cancelar o cambiar un turno (no lo encontré)');
+    return 'No encuentro un turno a tu nombre con este número 🤔 ¿Me pasás tu nombre y apellido y el día del turno? Se lo paso a las chicas y te responden por acá.';
+  }
+  if (/(lista de precios|lista de servicios|todos los (precios|servicios)|precios de todo|menu de servicios|carta de servicios)/.test(t))
+    return `Acá tenés todos los servicios con precios y horarios libres: ${(S.public_url || '').replace(/\/$/, '')}/reservar 💛 O decime qué te gustaría hacerte (manos, pies, cejas o pestañas) y te paso precio y horarios por acá.`;
   if (PAID.test(t)) { E.setAttention(convId, 'Revisar comprobante de seña'); return '¡Gracias! Ya le paso el comprobante a las chicas para que lo chequeen, y te confirmo el turno por acá ✨'; }
   if (/\bsumarme\b|me sumo|quiero sumarme/.test(t) || (st.clubInvite && /^(si|dale|quiero|me sumo)\b/.test(t))) {
     const r = T.club('sumarme'); return `¡Listo, ya sos parte del Éveil Club! ✨ Desde tu próxima visita vas sumando sellos, y al ${r.needed}° te llevás un premio 🎁`;
@@ -173,27 +191,67 @@ function localAgent(E, convId, text) {
   }
   if (THINK.test(t)) { save({ thinking: true }); if (!S.followup_after_think) E.cancelConsulta(convId, 'dijo que lo iba a pensar'); return 'Obvio, pensalo tranqui 😊 Cuando te decidas, escribime y te lo agendo al toque.'; }
 
-  // Eligió un servicio de la lista de una categoría (por número)
+  // Eligió un servicio de la lista que le mostramos (por número o por nombre)
   let picked = null;
-  if (st.catMenu && st.catMenu.length) { const m = /^\s*(?:el |la |opcion |nro |n )?(\d{1,2})\s*$/.exec(t); if (m && st.catMenu[Number(m[1]) - 1]) picked = E.listServices().find(x => x.id === st.catMenu[Number(m[1]) - 1]) || null; }
+  const tc = ' ' + t.replace(/[^a-z0-9ñ\s]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  if (st.catMenu && st.catMenu.length) {
+    const menu = st.catMenu.map(id => E.listServices().find(x => x.id === id)).filter(Boolean);
+    const m = /^\s*(?:el |la |opcion |nro |n |numero )?(\d{1,2})\s*$/.exec(tc);
+    if (m && menu[Number(m[1]) - 1]) picked = menu[Number(m[1]) - 1];
+    else if (!m && (() => { const ms = matchService(E, text); const ties = ms && (ms._ties || [ms]).filter(x => menu.some(y => y.id === x.id)); if (ties && ties.length === 1) { picked = ties[0]; return true; } return false; })()) { /* elegido por nombre */ }
+    else if (!m) { // por palabras del nombre: gana el que más palabras comparte
+      const STOP = /^(de|del|la|las|el|los|con|en|y|a|para|por|quiero|me|el|un|una|ese|esa|pestanas|cejas|manos|pies|unas|servicio)$/;
+      const words = tc.trim().split(' ').filter(w => w.length > 2 && !STOP.test(w));
+      const score = x => { const nw = norm(x.name).replace(/[^a-z0-9ñ\s]/g, ' ').split(/\s+/); return words.filter(w => nw.some(n => n === w || (w.length >= 4 && n.startsWith(w.slice(0, 4))))).length; };
+      const ranked = menu.map(x => [x, score(x)]).filter(([, sc]) => sc > 0).sort((a, b) => b[1] - a[1]);
+      if (ranked.length && (ranked.length === 1 || ranked[0][1] > ranked[1][1])) picked = ranked[0][0];
+      else if (ranked.length > 1) { const sub = ranked.filter(([, sc]) => sc === ranked[0][1]).map(([x]) => x); save({ catMenu: sub.map(x => x.id), offered: [] });
+        return 'Tengo estas opciones:\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número 😊'; }
+    }
+  }
 
+  if (!t.trim()) return '¿Me contás qué te gustaría hacerte? Manos, pies, cejas o pestañas 😊';
+  // "Cualquiera / el que tengas": le proponemos el primero y esperamos el sí
+  if (!picked && st.offered && st.offered.length && /(cualquier|me da igual|el que (sea|tengas|haya)|lo que tengas|el primero que tengas|el mas cercano|lo antes posible)/.test(tc)) {
+    save({ confirmFirst: true }); return `¡Dale! Te reservo el primero que tengo: ${E.slotsText([st.offered[0]])}. ¿Te lo confirmo? Contestame "sí" 😊`; }
+  if (st.confirmFirst && st.offered && st.offered.length && /^\s*(si|sii+|dale|ok|okey|perfecto|confirmo|genial|de una|joya|bueno|sí)\b/.test(tc)) { save({ confirmFirst: false }); return bookText(T.reservar(1)); }
+  if (st.confirmFirst) save({ confirmFirst: false });
   const choice = picked ? null : parseChoice(text, st.offered);
   if (choice) return bookText(T.reservar(st.offered.indexOf(choice) + 1));
+  if (!picked && st.offered && st.offered.length && /(\b(a las|las|tipo|como a las)\s*\d{1,2}\b|\b\d{1,2}(:\d{2})?\s*(hs|h|horas)\b|^\s*\d{1,2}\s*$)/.test(tc) && !parseDate(text, today)) return `A esa hora no me queda lugar 😕 Tengo ${list()}. ¿Alguno te sirve? Si no, decime otro día y te busco.`;
 
-  const onlyCat = /^(quiero |para |hacerme |me quiero hacer )?(las |los |la |el )?(manos?|unas|pies?|cejas?|pestanas?|faciales?|combos?)$/.test(t.trim());
-  const svc0 = picked || (onlyCat ? null : matchService(E, text)), pro = matchPro(E, text), dt = parseDate(text, today), part = parsePart(text);
-  // Pidió una categoría (manos, pies, cejas, pestañas…): le mostramos los servicios con precio para que elija
-  const cat = !svc0 && CATS.find(([, re]) => re.test(' ' + t + ' '));
-  if (cat) {
-    const opts = E.listServices().filter(x => x.category === cat[0] && x.price > 0).slice(0, 12);
-    if (opts.length === 1) picked = opts[0];
-    else if (opts.length) { save({ catMenu: opts.map(x => x.id), offered: [], unknown: 0, ...(pro ? { proId: pro.id } : {}) });
+  // Servicios que no hacemos
+  if (!picked && /\b(depil\w*|cera|laser|masaj\w*|peluquer\w*|corte de pelo|tintura de pelo|alisado|maquillaj\w*|microblading|micropigment\w*|tatuaj\w*|botox facial|rellen\w*|bronceado)\b/.test(tc) && !matchService(E, text))
+    return 'Eso no lo hacemos 😕 Nos especializamos en manos, pies, cejas y pestañas ✨ ¿Te interesa alguno? Te paso precios y horarios.';
+
+  const onlyCat = /^(hola |buenas |quiero |para |hacerme |me quiero hacer |turno para |turno de )*(las |los |la |el )?(manos?|unas|pies?|cejas?|pestanas?|faciales?|combos?)( y (las |los )?(manos?|pies?|cejas?|pestanas?))?$/.test(tc.trim());
+  const cats = CATS.filter(([, re]) => re.test(tc));
+  const specific = /\b(semi\w*|kapping|esculp\w*|soft|gel|lifting|laminad\w*|perfilad\w*|tinte|pelo por pelo|volumen|efecto|clasica|belleza|esmaltad\w*|retiro|mantenimiento|brow|full)\b/.test(tc);
+  let svc0 = picked || (onlyCat || (cats.length >= 2 && !specific) ? null : matchService(E, text));
+  const pro = matchPro(E, text), dt = parseDate(text, today), part = parsePart(text);
+  if ((dt || part) && !st.serviceId) save({ wantQ: { fecha: dt?.date || null, desde: dt?.fromDate || null, momento: part } });
+  if (pro) save({ proId: pro.id });
+  if (!picked && !svc0 && !cats.length && (dt || part) && !st.serviceId) {
+    const cuando = dt?.date ? (dt.date === today ? 'hoy' : dt.date === addDays(today, 1) ? 'mañana' : 'el ' + prettyDate(dt.date)) : dt?.fromDate ? 'la semana que viene' : `a la ${part === 'manana' ? 'mañana' : 'tarde'}`;
+    if (st.catMenu && st.catMenu.length) return `¡Dale, ${cuando}! ¿Cuál de las opciones te querés hacer? Contestame con el número 😊`;
+    return `¡Dale, ${cuando}! ¿Qué te gustaría hacerte? Manos, pies, cejas o pestañas 😊`; }
+  // Varios servicios con el mismo nombre ("pelo por pelo"): que elija
+  if (!picked && svc0 && svc0._ties && svc0._ties.length > 1) { const sub = svc0._ties.slice(0, 10); save({ catMenu: sub.map(x => x.id), offered: [], unknown: 0 });
+    return 'Tengo estas opciones:\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número o el nombre 😊'; }
+  // Pidió una o varias categorías (manos, pies, cejas, pestañas…): le mostramos los servicios con precio para que elija
+  if (!svc0 && cats.length) {
+    let use = cats.map(c => c[0]); if (use.includes('manos') && use.includes('pies')) use = ['combos', ...use];
+    const opts = E.listServices().filter(x => use.includes(x.category) && x.price > 0 && x.visible !== 0).sort((a, b) => use.indexOf(a.category) - use.indexOf(b.category)).slice(0, 15);
+    if (opts.length === 1) picked = svc0 = opts[0];
+    else if (opts.length) { save({ catMenu: opts.map(x => x.id), offered: [], unknown: 0 });
       const eff = x => money(Math.round(x.price * (100 - S.cash_discount) / 100));
-      return `¡Dale! En ${cat[2]} tenemos:\n\n` + opts.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${eff(x)} en efectivo)`).join('\n') + `\n\n¿Cuál te gustaría? Contestame con el número o el nombre y te paso horarios 😊`; }
+      const label = cats.map(c => c[2]).join(' y ');
+      return `¡Dale! En ${label} tenemos:\n\n` + opts.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${eff(x)} en efectivo)`).join('\n') + `\n\n¿Cuál te gustaría? Contestame con el número o el nombre y te paso horarios 😊`; }
   }
   const svc = svc0 || picked;
   if (svc && st.catMenu) save({ catMenu: null });
-  const q = { profesional: pro?.name || null, fecha: dt?.date || null, desde: dt?.fromDate || null, momento: part };
+  const q = { profesional: pro?.name || (st.proId && !pro ? E.getPro(st.proId)?.name || null : null), fecha: dt?.date || null, desde: dt?.fromDate || null, momento: part };
+  if (svc && st.wantQ && !q.fecha && !q.desde && !q.momento) { Object.assign(q, st.wantQ); save({ wantQ: null }); }
   if (svc && /(diferencia|que me conviene|cual me conviene|me conviene|o el|o la|vs|versus)/.test(t)) {
     const many = E.listServices().filter(x => x.description && (x.aliases + ',' + x.name).split(',').map(norm).filter(Boolean).some(al => (' ' + t + ' ').includes(' ' + al + ' ') || (' ' + t + ' ').includes(' ' + al + '?')));
     const uniq = [...new Map(many.filter(x => x.category === svc.category).map(x => [x.name, x])).values()].slice(0, 3);
@@ -218,7 +276,8 @@ function localAgent(E, convId, text) {
   if (GREET.test(t)) return asist ? `Hola${c.first_name ? ', ' + c.first_name : ''}. Soy ${asist}, del equipo de Éveil 😊 ¿En qué te puedo ayudar?` : `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te escribimos de Éveil 😊 ¿En qué te podemos ayudar?`;
   if (/^(gracias|genial|perfecto|buenisimo|dale|ok)\b/.test(t)) return st.serviceId ? 'De nada 💛 Cuando quieras te reservo, me decís el día y listo.' : 'De nada 💛 ¿Querés que te pase horarios para algún servicio?';
   const unknown = (st.unknown || 0) + 1; save({ unknown });
-  if (unknown >= 2) { T.derivar('El asistente no entendió la consulta'); return 'Le paso tu consulta a una de las chicas así te ayudan mejor 💛'; }
+  if (unknown >= 2) { E.setAttention(convId, `${asist || 'La asistente'} no entendió: "${String(text).slice(0, 80)}"`); save({ unknown: 0 });
+    return 'Perdón, no llegué a entenderte 🙈 Para pasarte precios y horarios contestame con una de estas: *manos*, *pies*, *cejas* o *pestañas*. Si preferís, una de las chicas te escribe por acá en un ratito 💛'; }
   return 'Perdón, no te entendí bien 🙈 ¿Me contás qué te gustaría hacerte? Manos, pies, cejas o pestañas.';
 }
 
@@ -229,7 +288,8 @@ function localMedia(E, convId, media) {
   const conv0 = E.getConv(convId);
   if (E.recentService && E.recentService(conv0.client_id)) { E.reportComplaint({ convId, text: media.text || '', fileId: media.fileId || null, motivo: 'Mandó una foto después de su servicio (revisar si es un problema)', gravedad: 'normal', source: 'alba' });
     return '¡Gracias por la foto! Ya se la paso a Liana para que la vea y te escribe ella 💛'; }
-  E.handoff(convId, 'Mandó una foto: verla'); return '¡Gracias por la foto! Ya se la paso a una de las chicas para que te asesore bien 💛';
+  E.setAttention(convId, 'Mandó una foto: verla');
+  return '¡Gracias por la foto! 💛 ¿Querés algo así? Decime qué te gustaría hacerte (cejas, pestañas, manos o pies) y te paso precio y horarios. Igual se la paso a las chicas para que la vean.';
 }
 
 // ---------- Agente con IA (modelo configurable en el servidor) ----------
