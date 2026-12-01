@@ -24,7 +24,7 @@ VIEWS['home.ultimas'] = async () => {
   const adm = can('adm.liquidaciones', 'adm.facturacion') ? await call('adminAlerts') : [];
   const recl = can('menu.whatsapp') ? await call('listComplaints') : [];
   const late = can('menu.turnos', 'menu.semana') ? await call('lateToday') : [];
-  const tom = can('tur.recordatorio_wa') && !noContact() && !ST.wa_live ? await call('tomorrowReminders') : [];
+  const tom = can('tur.recordatorio_wa') && !noContact() && (!ST.wa_live || !ST.wa_tpl_recordatorio || ST.wa_test_mode) ? await call('tomorrowReminders') : [];
   const tomRow = a => `<div class="hrow"><span><b>${esc([a.first_name, a.last_name].filter(Boolean).join(' '))}</b> · ${a.time} · ${esc(a.pro_name)}<br><span class="small">${svcLine(a)}${a.email_auto ? ' · ✉️ le llega por mail también' : ''}</span></span>
     ${a.reminded_at ? '<span class="chip">✓ Enviado</span>' : `<button class="mini primary" onclick="${on(async () => { const r = await call('manualReminder', a.id); window.open(r.url, '_blank'); render(); })}">Mandar por WhatsApp</button>`}</div>`;
   const tomPend = tom.filter(a => !a.reminded_at).length;
