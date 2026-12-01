@@ -321,7 +321,8 @@ export function invented(text, facts) {
   return false;
 }
 
-export function createLia(E, { ai = null, log = () => {}, hooks = {} } = {}) {
+export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {} } = {}) {
+  const AI = () => (getAi ? getAi() : ai0);
   return {
     async handleInbound(phone, text, profile = null, waId = null, media = null) {
       const r = E.recordInbound(phone, media ? `📷 ${media.mime && /pdf/.test(media.mime) ? 'Archivo' : 'Foto'}${text ? ': ' + text : ''}` : text, profile, waId);
@@ -347,6 +348,7 @@ export function createLia(E, { ai = null, log = () => {}, hooks = {} } = {}) {
           + ' Te esperamos 💛';
         E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); return { reply, engine: 'demora', conv: E.getConv(r.conv.id) };
       }
+      const ai = AI();
       if (ai && E.settings().ai_enabled) {
         try {
           const before = E.getConv(r.conv.id).paused;
