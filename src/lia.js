@@ -342,7 +342,9 @@ export function createLia(E, { ai = null, log = () => {}, hooks = {} } = {}) {
       const late = text && E.detectLate ? E.detectLate(text) : null;
       if (late && E.todayAppt(r.conv.client_id)) {
         const k = E.clientLate({ convId: r.conv.id, text, minutes: late.minutes });
-        reply = `¡Gracias por avisar${k.first_name ? ', ' + k.first_name : ''}! Ya le aviso a ${k.pro}. Te esperamos 💛`;
+        reply = `¡Gracias por avisar${k.first_name ? ', ' + k.first_name : ''}! Ya le aviso a ${k.pro}.`
+          + (late.minutes == null || late.minutes > 10 ? ' Te recuerdo que tenemos 10 minutos de tolerancia: si llegás más tarde puede que haya que acortar el servicio.' : '')
+          + ' Te esperamos 💛';
         E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); return { reply, engine: 'demora', conv: E.getConv(r.conv.id) };
       }
       if (ai && E.settings().ai_enabled) {
