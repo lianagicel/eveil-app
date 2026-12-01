@@ -259,7 +259,12 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
   E.recordEcho = (phone, text, waId) => {
     if (waId && get('SELECT 1 FROM messages WHERE wa_id=?', [waId])) return { duplicate: true };
     const client = E.upsertClientByPhone(phone, {}); const conv = E.convForClient(client.id); const now = E.now();
-    run('INSERT INTO messages(conversation_id, direction, author, body, status, wa_id, created_at) VALUES(?,?,?,?,?,?,?)', [conv.id, 'out', 'equipo (celular)', text, 'enviado', waId || null, now]);
+    // Mensajes automáticos de la app (bienvenida, ausencia, respuestas rápidas repetidas): no cuentan como que respondió el equipo
+    const body = String(text || '');
+    const auto = /gracias por escribirnos|gracias por comunicarte|en este momento no (estamos|podemos)|fuera de(l)? horario|te responderemos|ya te respondemos|a la brevedad/i.test(body)
+      || (body.length > 60 && !!get(`SELECT 1 FROM messages WHERE author IN ('equipo (celular)','automático (celular)') AND body=? AND conversation_id<>? LIMIT 1`, [body, conv.id]));
+    run('INSERT INTO messages(conversation_id, direction, author, body, status, wa_id, created_at) VALUES(?,?,?,?,?,?,?)', [conv.id, 'out', auto ? 'automático (celular)' : 'equipo (celular)', text, 'enviado', waId || null, now]);
+    if (auto) return { ok: true, conv: conv.id, auto: true };
     const pause = Number(S().wa_echo_pause_min) || 0;
     run('UPDATE conversations SET last_staff_echo=?, updated_at=? WHERE id=?', [now, now, conv.id]);
     if (pause > 0) {
