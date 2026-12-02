@@ -35,6 +35,8 @@ export function extend6(E) {
       wa_test_mode: true, wa_test_numbers: '', wa_echo_pause_min: 360 }))
       run('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)', [k, JSON.stringify(v)]);
     // la reseña ahora se pide a los 2 días: el texto deja de decir "hoy"
+    if (!get("SELECT 1 FROM settings WHERE key='review_ok_v1'")) { E.setSetting('review_ok_v1', true); E.setSetting('review_needs_ok', true); E.setSetting('review_after_days', 0); E.setSetting('receipt_wa', false);
+      run(`UPDATE jobs SET status='por_aprobar' WHERE kind='review' AND status='programado'`); }
     const rm = get("SELECT value FROM settings WHERE key='review_message'");
     if (rm && JSON.parse(rm.value).startsWith('¡Gracias por venir hoy')) E.setSetting('review_message', '¡Hola, {nombre}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}');
     E.ensureCareSeed();
@@ -223,6 +225,18 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
     const svc = E.apptServices(a).map(s => lc(s.name)).join(' + ');
     const r = E.sendToConv(conv.id, { text: `${c.first_name ? c.first_name + ', te' : 'Te'} dejo los cuidados para tu ${svc} 💛 ${care}`, author: 'auto', template: 'eveil_cuidados', params: [c.first_name || '', svc, care], jobId: j.id });
     return [r.ok ? 'enviado' : 'omitido', r.ok ? 'cuidados' : r.reason]; };
+  // Reseña / Éveil Club: si review_needs_ok, el equipo aprueba primero a quién se le manda (desde el Home)
+  const complete1 = E.completeAppt;
+  E.completeAppt = (id, notes) => { const r = complete1(id, notes); if (r && r.ok === false) return r; const a = E.getAppt(id);
+    if (S().review_needs_ok !== false) run(`UPDATE jobs SET status='por_aprobar' WHERE kind='review' AND status='programado' AND dedupe_key=?`, [`review:${a.client_id}:${a.date}`]);
+    return r; };
+  E.reviewsPending = () => all(`SELECT j.id, j.client_id, j.appointment_id FROM jobs j WHERE j.kind='review' AND j.status='por_aprobar' ORDER BY j.created_at DESC LIMIT 30`).map(j => {
+    const c = get('SELECT first_name, last_name, phone FROM clients WHERE id=?', [j.client_id]) || {}; const a = j.appointment_id ? E.getAppt(j.appointment_id) : null;
+    return { id: j.id, name: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.phone || 'Clienta', date: a?.date || null, pro: a?.pro_name || '', svc: a ? E.apptServices(a).map(x => x.name).join(' + ') : '' }; });
+  E.reviewDecide = ({ id, ok }) => { const j = get(`SELECT * FROM jobs WHERE id=? AND kind='review' AND status='por_aprobar'`, [id]); if (!j) return { ok: false };
+    if (ok) run(`UPDATE jobs SET status='programado', due_at=? WHERE id=?`, [E.outOfQuiet(E.now()), id]);
+    else run(`UPDATE jobs SET status='omitido', result=? WHERE id=?`, ['el equipo decidió no mandarle', id]);
+    return { ok: true }; };
   // si hubo un reclamo, no se pide reseña
   E.extraHandlers.review = j => { if (get(`SELECT 1 FROM complaints WHERE client_id=? AND created_at>?`, [j.client_id, E.now() - 30 * DAY])) return ['omitido', 'tuvo un reclamo: primero se resuelve'];
     return E.coreHandlers.review(j); };
