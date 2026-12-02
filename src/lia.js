@@ -408,10 +408,16 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
   const AI = () => (getAi ? getAi() : ai0);
   return {
     async handleInbound(phone, text, profile = null, waId = null, media = null) {
-      const r = E.recordInbound(phone, media ? `📷 ${media.mime && /pdf/.test(media.mime) ? 'Archivo' : 'Foto'}${text ? ': ' + text : ''}` : text, profile, waId);
+      const isAudio = /^\[(audio|voice)\]$/.test(String(text || '').trim());
+      const r = E.recordInbound(phone, isAudio ? '🎤 Audio' : media ? `📷 ${media.mime && /pdf/.test(media.mime) ? 'Archivo' : 'Foto'}${text ? ': ' + text : ''}` : text, profile, waId);
       if (media && media.dataUrl && !r.duplicate) { media.fileId = E.saveFile({ kind: 'wa_media', dataUrl: media.dataUrl, name: 'WhatsApp' }); E.db.run('UPDATE messages SET media_id=? WHERE id=(SELECT MAX(id) FROM messages WHERE conversation_id=?)', [media.fileId, r.conv.id]); }
       if (r.duplicate) return { duplicate: true };
       if (r.conv.paused) return { paused: true, reply: null };
+      // Audios: Alba no los puede escuchar; pide que lo escriba y avisa al equipo
+      if (isAudio) { E.setAttention(r.conv.id, 'Mandó un audio: escuchalo en el celular');
+        const fn = E.getClient(r.conv.client_id).first_name;
+        const reply = `¡Perdón${fn ? ', ' + fn : ''}! No puedo escuchar audios 🙈 ¿Me lo escribís así te ayudo?`;
+        E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); return { reply, engine: 'audio', conv: E.getConv(r.conv.id) }; }
       let reply = null, engine = 'local';
       if (media) media.text = text || '';
       // Reclamos: se detectan antes que nada y van directo a Liana (Alba no los discute)

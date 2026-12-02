@@ -40,7 +40,7 @@ const digits = s => String(s || '').replace(/\D/g, '');
 const textOf = m => {
   const media = m.image || m.document || m.audio || m.video || m.sticker || null;
   let text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title;
-  if (text == null) text = media ? (media.caption || '') : `[${m.type}]`;
+  if (text == null) text = (m.audio || m.voice || m.type === 'audio' || m.type === 'voice') ? '[audio]' : media ? (media.caption || '') : `[${m.type}]`;
   return { text, media };
 };
 
