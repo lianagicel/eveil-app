@@ -346,7 +346,9 @@ DEMORAS: si avisa que llega tarde, agradecé y decile que le avisás a la profes
 Si pide hablar con alguien o la consulta requiere criterio del equipo, usá derivar_a_recepcion.
 Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}`;
   const msgs = [];
-  for (const m of E.messages(convId).slice(-16)) {
+  // Sólo la charla reciente (últimas 8 h): una consulta de ayer no tiene que mezclarse con la de hoy
+  const recentFrom = E.now() - 8 * 60;
+  for (const m of E.messages(convId).filter(m => m.created_at >= recentFrom).slice(-16)) {
     const role = m.direction === 'in' ? 'user' : 'assistant';
     if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += '\n' + m.body; else msgs.push({ role, content: m.body });
   }

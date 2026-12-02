@@ -546,6 +546,9 @@ export function createEngine(db, opts = {}) {
     const conv = E.convForClient(client.id);
     if (waId && get('SELECT 1 FROM messages WHERE wa_id=?', [waId])) return { duplicate: true, conv, client }; // Meta reintenta webhooks
     run('INSERT INTO messages(conversation_id, direction, author, body, status, wa_id, created_at) VALUES(?,?,?,?,?,?,?)', [conv.id, 'in', 'clienta', text, 'recibido', waId || null, E.now()]);
+    // Si pasaron más de 8 h desde el último mensaje, arranca una consulta nueva (se olvida servicio, horarios ofrecidos, etc.)
+    if (conv.last_in != null && E.now() - conv.last_in > 8 * 60) { const st = E.getConv(conv.id).state || {};
+      for (const k of ['serviceId', 'proId', 'offered', 'catMenu', 'wantQ', 'unknown', 'confirmFirst', 'pendingName']) delete st[k]; E.saveState(conv.id, st); }
     run('UPDATE conversations SET last_in=?, updated_at=? WHERE id=?', [E.now(), E.now(), conv.id]);
     return { conv: E.getConv(conv.id), client: get('SELECT * FROM clients WHERE id=?', [client.id]) };
   };
