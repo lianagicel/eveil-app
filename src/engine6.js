@@ -293,5 +293,23 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
     if (!c.paused || c.handoff_reason !== 'Respondió el equipo desde el celular') return ['omitido', 'la conversación quedó en otro estado'];
     if ((c.last_staff_echo || 0) + (Number(S().wa_echo_pause_min) || 0) > E.now()) return ['omitido', 'el equipo volvió a escribir'];
     E.resumeConv(c.id); return ['enviado', 'Alba vuelve a responder']; };
+  // ======================= "¿Pudiste ver?" a los 20 minutos =======================
+  // Como hace el equipo: si Alba le hizo una pregunta para avanzar con el turno y la clienta no contestó,
+  // a los ~20 minutos le escribe UNA vez. Es dentro de la charla abierta (no es plantilla, no tiene costo).
+  E.scheduleNudge = (convId, reply) => {
+    const mins = S().nudge_minutes ?? 20; if (!mins || !/\?\s*\S{0,3}\s*$/.test(String(reply || ''))) return false;
+    const t = E.now() + mins; if (E.outOfQuiet(t) !== t) return false;
+    const conv = E.getConv(convId); return E.schedule({ kind: 'nudge', key: `nudge:${convId}:${absDate(E.now())}`, client_id: conv.client_id, conversation_id: convId, due_at: t });
+  };
+  E.extraHandlers.nudge = j => {
+    const conv = E.getConv(j.conversation_id); if (!conv || conv.paused) return ['omitido', 'el equipo tomó la charla'];
+    if (get(`SELECT 1 FROM messages WHERE conversation_id=? AND created_at>? AND (direction='in' OR author<>'lia')`, [conv.id, j.created_at])) return ['omitido', 'siguió la charla'];
+    if (get(`SELECT 1 FROM appointments WHERE client_id=? AND deleted_at IS NULL AND created_at>=?`, [j.client_id, j.created_at - 60])) return ['omitido', 'ya reservó'];
+    const last = get(`SELECT body FROM messages WHERE conversation_id=? AND direction='out' ORDER BY id DESC LIMIT 1`, [conv.id]); const b = String(last && last.body || '');
+    const text = /\b\d{1,2}(:\d\d)?\b.*\b(o|ó)\b.*\d|cuál te queda/i.test(b) ? '¿Pudiste ver? ¿Te sirve alguno de esos horarios? 😊'
+      : /retirar/i.test(b) ? '¿Pudiste ver? Contame si tenés algo para retirar así te busco lugar 😊'
+      : /día|horario/i.test(b) ? '¿Pudiste ver? Decime qué día y horario te queda cómodo y te busco lugar 😊' : '¿Pudiste ver? Cualquier cosa me decís 😊';
+    E.sendToConv(conv.id, { text, author: 'lia', jobId: j.id }); return ['enviado', 'segundo mensaje'];
+  };
   return E;
 }

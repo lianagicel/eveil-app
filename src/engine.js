@@ -403,11 +403,7 @@ export function createEngine(db, opts = {}) {
       E.addPayment({ appointment_id: id, client_id: a.client_id, pro_id: a.pro_id, kind: 'sena', method, amount: amount ?? a.deposit_amount });
     });
     const b = E.getAppt(id);
-    if (notify && !E.emailCovers(b.client_id)) {
-      const conv = E.convForClient(b.client_id);
-      E.sendToConv(conv.id, { author: 'auto', text: `¡Recibimos tu seña${b.first_name ? ', ' + b.first_name : ''}! 🙌 Tu turno de ${lc(b.service_name)} con ${b.pro_name} ${humanSlot(b.start_min, E.now())} ya quedó *confirmado*. ¡Te esperamos!`,
-        template: 'eveil_sena_confirmada', params: [b.first_name || '', lc(b.service_name), humanSlot(b.start_min, E.now())] });
-    }
+    if (notify) E.notifySena(b.id);
     return { ok: true, appointment: b };
   };
 
@@ -511,6 +507,19 @@ export function createEngine(db, opts = {}) {
   E.listRewards = () => all('SELECT * FROM rewards ORDER BY sort');
   E.saveReward = r => { run('INSERT INTO rewards(id,name,active,sort) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, active=excluded.active', [r.id, r.name, r.active ?? 1, r.sort ?? 9]); return E.listRewards(); };
   // Si la clienta tiene mail y los mails están activos, la confirmación le llega por mail: no se repite por WhatsApp (cada mensaje de Meta cuesta)
+  // Mensajes de WhatsApp que ya salieron hace poco a esta conversación (para no repetir y no gastar de más)
+  E.recentTpl = (convId, tpl, mins) => !!get('SELECT 1 FROM messages WHERE conversation_id=? AND direction=\'out\' AND template=? AND created_at>=?', [convId, tpl, E.now() - mins]);
+  // Turnos activos de la clienta en el mismo día (si vino a hacerse dos servicios, va UN solo mensaje)
+  E.sameDayAppts = a => all(apptSQL + ` WHERE a.client_id=? AND a.date=? AND a.deleted_at IS NULL AND a.status IN ('pendiente_sena','confirmado') ORDER BY a.start_min, a.id`, [a.client_id, a.date]).map(withMoney);
+  E.notifySena = apptId => {
+    const b = E.getAppt(apptId); if (!b || E.emailCovers(b.client_id)) return false;
+    const conv = E.convForClient(b.client_id); if (E.recentTpl(conv.id, 'eveil_sena_confirmada', 60)) return false;
+    const day = E.sameDayAppts(b); const first = day[0] || b;
+    const svcs = [...new Set((day.length ? day : [b]).map(x => lc(x.service_name)))].join(' y ');
+    const when = humanSlot(first.start_min, E.now());
+    return E.sendToConv(conv.id, { author: 'auto', text: `¡Recibimos tu seña${b.first_name ? ', ' + b.first_name : ''}! 🙌 Tu turno de ${svcs} ${when} ya quedó *confirmado*. ¡Te esperamos!`,
+      template: 'eveil_sena_confirmada', params: [b.first_name || '', svcs, when] });
+  };
   E.emailCovers = clientId => { const c = get('SELECT email FROM clients WHERE id=?', [clientId]); return !!(E.settings().email_live && c && /@/.test(c.email || '')); };
   E.clubStatus = clientId => {
     const S = E.settings(); const c = get('SELECT club_member FROM clients WHERE id=?', [clientId]);

@@ -150,12 +150,20 @@ export function extend3(E) {
     const a = E.getAppt(j.appointment_id); const st = S();
     if (!a || a.deleted_at || !['pendiente_sena', 'confirmado'].includes(a.status)) return ['omitido', 'el turno ya no está activo'];
     if (!j.dedupe_key.endsWith(':' + a.start_min)) return ['omitido', 'el turno se movió (hay otro recordatorio)'];
+    // El recordatorio ya le llega por mail: no gastamos un WhatsApp en lo mismo.
+    if (st.reminder_wa_if_email !== true && E.emailCovers(a.client_id)) return ['omitido', 'le llega por email'];
+    // Dos turnos el mismo día = un solo recordatorio (lo manda el primero, con todo junto).
+    const day = E.sameDayAppts(a); if (day.length > 1 && day[0].id !== a.id) return ['omitido', 'va junto con el otro turno del día'];
     const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]); const conv = E.convForClient(c.id);
-    const when = humanSlot(a.start_min, E.now()), svcs = E.apptServices(a).map(s => lc(s.name)).join(' + '), prep = E.apptPrep(a);
+    if (E.recentTpl(conv.id, 'eveil_recordatorio', 12 * 60)) return ['omitido', 'ya se mandó un recordatorio'];
+    const multi = day.length > 1 ? day : [a];
+    const when = humanSlot(a.start_min, E.now()), prep = [...new Set(multi.map(x => E.apptPrep(x)).filter(Boolean))].join(' ');
+    const svcs = multi.map(x => E.apptServices(x).map(s => lc(s.name)).join(' + ') + (multi.length > 1 ? ` (${absTime(x.start_min)})` : '')).join(' y ');
+    const pros = [...new Set(multi.map(x => x.pro_name))].join(' y ');
     const sena = a.status === 'pendiente_sena' ? `La seña de ${money(Math.max(0, a.deposit_amount - a.paid))} todavía nos figura pendiente (alias *${st.bank_alias}*, a nombre de ${st.bank_holder}).` : '';
     const link = `${st.public_url}/c/${a.token || ''}`;
-    const text = `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te recuerdo tu turno ${when} para ${svcs} con ${a.pro_name} 💛\n📍 ${st.address_full}.\n${prep ? prep + '\n' : ''}${sena ? sena + '\n' : ''}Abonando en efectivo tenés ${st.cash_discount}% de descuento.\n¿Me confirmás que venís? Podés hacerlo acá: ${link}`;
-    const r = E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_recordatorio', params: [c.first_name || '', when, svcs, a.pro_name, st.address_full, [prep, sena].filter(Boolean).join(' ') || '¡Te esperamos!', String(st.cash_discount), link], jobId: j.id });
+    const text = `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te recuerdo tu turno ${when} para ${svcs} con ${pros} 💛\n📍 ${st.address_full}.\n${prep ? prep + '\n' : ''}${sena ? sena + '\n' : ''}Abonando en efectivo tenés ${st.cash_discount}% de descuento.\n¿Me confirmás que venís? Podés hacerlo acá: ${link}`;
+    const r = E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_recordatorio', params: [c.first_name || '', when, svcs, pros, st.address_full, [prep, sena].filter(Boolean).join(' ') || '¡Te esperamos!', String(st.cash_discount), link], jobId: j.id });
     return ['enviado', r.template ? 'plantilla ' + r.template : 'texto'];
   };
 
