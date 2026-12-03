@@ -50,7 +50,7 @@ window.Reserva = (function () {
         + summary() + nextBar('Continuar', () => { R.step = 4; draw(); }, !!R.time), 3);
     } else if (R.step === 4) {
       const f = R.form || {};
-      html = frame(back(3) + `<h2>Tus datos</h2><label>Teléfono (WhatsApp)<input id="f_ph" inputmode="tel" placeholder="11 2345 6789" value="${esc(f.phone || '')}"></label>
+      html = frame(back(3) + `<h2>Tus datos</h2><label>Teléfono (WhatsApp)<input id="f_ph" inputmode="tel" placeholder="11 2345 6789" value="${esc(f.phone || '')}"></label><p class="small muted" style="margin-top:-6px">¿Tu número es de otro país? Escribilo con + y el código (ej. +34 600 123 456).</p>
         <label>Fecha de nacimiento<input id="f_bd" type="date" value="${esc(f.birthdate || '')}"></label><div class="row"><label>Nombre<input id="f_fn" value="${esc(f.first_name || '')}" autocomplete="given-name"></label><label>Apellido<input id="f_ln" value="${esc(f.last_name || '')}" autocomplete="family-name"></label></div>
         <label>Email <span class="small muted">(te mandamos la confirmación y el recordatorio)</span><input id="f_em" type="email" value="${esc(f.email || '')}" autocomplete="email" required></label>` + summary()
         + nextBar('Continuar', () => { const g = id => document.getElementById(id).value.trim(); R.form = { phone: g('f_ph'), birthdate: g('f_bd'), first_name: g('f_fn'), last_name: g('f_ln'), email: g('f_em') };
