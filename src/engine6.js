@@ -37,6 +37,7 @@ export function extend6(E) {
     // la reseña ahora se pide a los 2 días: el texto deja de decir "hoy"
     if (!get("SELECT 1 FROM settings WHERE key='review_ok_v1'")) { E.setSetting('review_ok_v1', true); E.setSetting('review_needs_ok', true); E.setSetting('review_after_days', 0); E.setSetting('receipt_wa', false);
       run(`UPDATE jobs SET status='por_aprobar' WHERE kind='review' AND status='programado'`); }
+    if (!get("SELECT 1 FROM settings WHERE key='review_fu_v1'")) { E.setSetting('review_fu_v1', true); E.setSetting('review_after_days', 2); E.setSetting('review_followup', true); }
     const rm = get("SELECT value FROM settings WHERE key='review_message'");
     if (rm && JSON.parse(rm.value).startsWith('¡Gracias por venir hoy')) E.setSetting('review_message', '¡Hola, {nombre}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}');
     E.ensureCareSeed();
@@ -234,7 +235,7 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
     const c = get('SELECT first_name, last_name, phone FROM clients WHERE id=?', [j.client_id]) || {}; const a = j.appointment_id ? E.getAppt(j.appointment_id) : null;
     return { id: j.id, name: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.phone || 'Clienta', date: a?.date || null, pro: a?.pro_name || '', svc: a ? E.apptServices(a).map(x => x.name).join(' + ') : '' }; });
   E.reviewDecide = ({ id, ok }) => { const j = get(`SELECT * FROM jobs WHERE id=? AND kind='review' AND status='por_aprobar'`, [id]); if (!j) return { ok: false };
-    if (ok) run(`UPDATE jobs SET status='programado', due_at=? WHERE id=?`, [E.outOfQuiet(E.now()), id]);
+    if (ok) run(`UPDATE jobs SET status='programado', due_at=? WHERE id=?`, [Math.max(j.due_at || 0, E.outOfQuiet(E.now())), id]);
     else run(`UPDATE jobs SET status='omitido', result=? WHERE id=?`, ['el equipo decidió no mandarle', id]);
     return { ok: true }; };
   // si hubo un reclamo, no se pide reseña

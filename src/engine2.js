@@ -404,7 +404,7 @@ export function extend(E) {
     if (!j.dedupe_key.endsWith(':' + a.start_min)) return ['omitido', 'el turno cambió'];
     const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]); if (c.phone_valid === 0) return ['omitido', 'sin WhatsApp válido'];
     const conv = E.convForClient(c.id); const link = `${st.public_url}/turno/${a.token}`, when = humanSlot(a.start_min, E.now());
-    const name = st.assistant_name ? `Soy ${st.assistant_name}, del equipo de Éveil. ` : 'Te escribimos del equipo de Éveil. ';
+    const name = 'Te escribimos de Éveil. ';
     const text = `Hola${c.first_name ? ', ' + c.first_name : ''}. ${name}Vi que reservaste ${lc(a.service_name)} ${when} con ${a.pro_name}, pero todavía no nos llegó la seña de ${money(a.deposit_amount - a.paid)}. Te guardo el lugar un rato más.\nPodés pagarla acá: ${link}${st.mp_enabled ? ' (Mercado Pago, con cualquier tarjeta)' : ''}\nO transferir al alias *${st.bank_alias}* (a nombre de ${st.bank_holder}) y mandarme el comprobante por acá.\n¿Te quedó alguna duda o preferís otro horario?`;
     E.saveState(conv.id, { ...conv.state, origin: 'sena_rescate', rescueAppt: a.id, serviceId: a.service_id });
     E.markIntent(conv.id);

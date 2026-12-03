@@ -403,7 +403,7 @@ export function createEngine(db, opts = {}) {
       E.addPayment({ appointment_id: id, client_id: a.client_id, pro_id: a.pro_id, kind: 'sena', method, amount: amount ?? a.deposit_amount });
     });
     const b = E.getAppt(id);
-    if (notify) {
+    if (notify && !E.emailCovers(b.client_id)) {
       const conv = E.convForClient(b.client_id);
       E.sendToConv(conv.id, { author: 'auto', text: `¡Recibimos tu seña${b.first_name ? ', ' + b.first_name : ''}! 🙌 Tu turno de ${lc(b.service_name)} con ${b.pro_name} ${humanSlot(b.start_min, E.now())} ya quedó *confirmado*. ¡Te esperamos!`,
         template: 'eveil_sena_confirmada', params: [b.first_name || '', lc(b.service_name), humanSlot(b.start_min, E.now())] });
@@ -510,6 +510,8 @@ export function createEngine(db, opts = {}) {
   // ----- Éveil Club -----
   E.listRewards = () => all('SELECT * FROM rewards ORDER BY sort');
   E.saveReward = r => { run('INSERT INTO rewards(id,name,active,sort) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, active=excluded.active', [r.id, r.name, r.active ?? 1, r.sort ?? 9]); return E.listRewards(); };
+  // Si la clienta tiene mail y los mails están activos, la confirmación le llega por mail: no se repite por WhatsApp (cada mensaje de Meta cuesta)
+  E.emailCovers = clientId => { const c = get('SELECT email FROM clients WHERE id=?', [clientId]); return !!(E.settings().email_live && c && /@/.test(c.email || '')); };
   E.clubStatus = clientId => {
     const S = E.settings(); const c = get('SELECT club_member FROM clients WHERE id=?', [clientId]);
     const total = get('SELECT COUNT(*) n FROM stamps WHERE client_id=?', [clientId]).n;
@@ -627,6 +629,14 @@ export function createEngine(db, opts = {}) {
       return ['enviado', (r.template ? 'plantilla ' + r.template : 'texto') + ` · ${off.slots.length} horario(s)`];
     },
     review(j) {
+      // Seguimiento a los 2-3 días: primero se pregunta cómo le fue; la reseña y el club van después en la charla (los maneja Alba según la respuesta)
+      if (E.settings().review_followup !== false && j.appointment_id) { const a = E.getAppt(j.appointment_id); const c = get('SELECT * FROM clients WHERE id=?', [j.client_id]);
+        if (a && c) { const conv = E.convForClient(c.id); const days = Math.max(1, Math.round((E.now() - a.start_min) / 1440));
+          const svc = (E.apptServices ? E.apptServices(a).map(x => x.name) : [a.service_name]).join(' + ').toLowerCase();
+          const body = `Hace ${days === 1 ? 'un día' : days + ' días'} te hiciste ${svc} con ${a.pro_name} 💛 ¿Cómo te quedó? ¿Qué te pareció la experiencia?`;
+          E.saveState(conv.id, { ...conv.state, followup: { apptId: a.id, service: svc, pro: a.pro_name, days, at: E.now() } });
+          const r = E.sendToConv(conv.id, { text: `¡Hola${c.first_name ? ', ' + c.first_name : ''}! ¿Cómo estás? ${body}`, author: 'auto', template: 'eveil_seguimiento', params: [c.first_name || '', body], jobId: j.id });
+          return ['enviado', 'seguimiento ' + (r.template ? 'plantilla ' + r.template : 'texto')]; } }
       const c = get('SELECT * FROM clients WHERE id=?', [j.client_id]); const S = E.settings(); const st = E.clubStatus(c.id);
       const club = st.member && st.available === 0 && st.redemptions.length ? '¡Que disfrutes tu premio del Éveil Club! 🎁 Con tu próxima visita arrancás una tarjeta nueva.'
         : st.member ? S.review_club_member.replace('{sellos}', Math.min(st.available, st.needed)).replace('{meta}', st.needed) + (st.can_redeem ? ' ¡Ya tenés tu premio para la próxima visita! 🎁' : '') : S.review_club_invite;

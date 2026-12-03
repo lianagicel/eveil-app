@@ -97,7 +97,7 @@ export const SCENARIOS = [
     return out[0].body;
   }],
   ['Visita completada: reseña, sello y un solo premio a los 5', async ({ E, clock }) => {
-    E.setSetting('review_needs_ok', false); E.setSetting('review_after_days', 2); // escenario con envío automático (sin aprobación)
+    E.setSetting('review_needs_ok', false); E.setSetting('review_after_days', 2); E.setSetting('review_followup', false); // escenario con envío automático (sin aprobación)
     const svc = E.listServices().find(s => s.name.startsWith('Lifting +')); const pro = E.proByName('Liana');
     const c = E.upsertClientByPhone('5491100000040', { first_name: 'Caro', last_name: 'Club' }); E.updateClient({ id: c.id, club_member: 1 });
     const ids = [];

@@ -273,7 +273,7 @@ function localAgent(E, convId, text) {
   if (/precio|cuanto|lista|servicios|que hacen|que tienen|turno|reservar|agendar/.test(t)) return 'Hacemos manos, pies, cejas y pestañas ✨ ¿Qué te gustaría hacerte? Así te paso precio y horarios.';
   if (/direccion|donde (estan|queda)|ubicacion|como llego/.test(t)) return `Estamos en ${S.address} 📍 ¿Ya sabés qué te querés hacer? Te paso precio y horarios.`;
   if (/horario|abren|atienden|a que hora/.test(t)) return `Atendemos ${S.studio_hours_text}. ¿Qué te gustaría hacerte? Te busco un lugar.`;
-  if (GREET.test(t)) return asist ? `Hola${c.first_name ? ', ' + c.first_name : ''}. Soy ${asist}, del equipo de Éveil 😊 ¿En qué te puedo ayudar?` : `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te escribimos de Éveil 😊 ¿En qué te podemos ayudar?`;
+  if (GREET.test(t)) return asist ? `¡Hola${c.first_name ? ', ' + c.first_name : ''}! 😊 ¿En qué te puedo ayudar?` : `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te escribimos de Éveil 😊 ¿En qué te podemos ayudar?`;
   if (/^(gracias|genial|perfecto|buenisimo|dale|ok)\b/.test(t)) return st.serviceId ? 'De nada 💛 Cuando quieras te reservo, me decís el día y listo.' : 'De nada 💛 ¿Querés que te pase horarios para algún servicio?';
   const unknown = (st.unknown || 0) + 1; save({ unknown });
   if (unknown >= 2) { E.setAttention(convId, `${asist || 'La asistente'} no entendió: "${String(text).slice(0, 80)}"`); save({ unknown: 0 });
@@ -324,6 +324,16 @@ async function aiAgent(E, convId, call, { media = null, hooks = {} } = {}) {
   const today = absDate(E.now());
   const kbIdx = E.kbIndex();
   const pend = E.db.get(`SELECT id FROM appointments WHERE client_id=? AND status='pendiente_sena' AND deleted_at IS NULL AND date>=? LIMIT 1`, [c.id, today]);
+  // Charla de seguimiento después del servicio (la empezó el estudio a los 2-3 días)
+  let followTxt = '';
+  const fu = conv.state && conv.state.followup;
+  if (fu && E.now() - (fu.at || 0) < 7 * 1440) { const cs = E.clubStatus(c.id);
+    const club = cs.member ? `Está en el Éveil Club y lleva ${Math.min(cs.available, cs.needed)} de ${cs.needed} sellos${cs.can_redeem ? ' (ya tiene su premio disponible para la próxima visita)' : ''}.` : 'Todavía no está en el Éveil Club.';
+    followTxt = `\n\nSEGUIMIENTO DESPUÉS DEL SERVICIO (lo más importante ahora): hace ${fu.days} días se hizo ${fu.service} con ${fu.pro} y el estudio le escribió para saber cómo le fue. Es una charla cálida, de ida y vuelta, como una persona que de verdad quiere saber. Respondé a lo que dice:
+- Si le gustó: alegrate con lo que te cuenta (comentá algo puntual de lo que dijo), y en el mismo mensaje o el siguiente pedile con naturalidad una reseña en Google${/EJEMPLO|^$/.test(S.google_review_url || '') ? ' (todavía no tenemos el link cargado: decile que la busque como Éveil Estudio en Google Maps)' : ': ' + S.google_review_url + ' '}, y que si puede mencione a ${fu.pro}, porque ayuda a que otras personas conozcan su trabajo. Contale también del Éveil Club: cada visita suma un sello (uno por día, se lo muestran en el local) y al 5° sello tiene 30% de descuento en cualquier servicio o un perfilado de cejas gratis. ${club} No mandes todo en un solo bloque largo: primero lo emocional, después la reseña y el club.
+- Si tiene una queja (no le gustó, le duró poco, la trataron mal, etc.): pedí disculpas con empatía, sin justificarte ni discutir, decile que se lo pasás al equipo para que se comuniquen con ella y vean cómo solucionarlo, y usá derivar_a_recepcion con el resumen de la queja. No pidas reseña.
+- Si duda o es neutral: preguntá qué fue lo que no le convenció, con interés genuino.
+- No ofrezcas turnos salvo que ella lo pida.`; }
   // Ejemplos reales de cómo escribe el equipo desde el celular (se actualizan solos con cada respuesta de las chicas)
   const staffRows = E.db.all(`SELECT m.body, m.conversation_id, m.id FROM messages m WHERE m.author='equipo (celular)' AND length(m.body) BETWEEN 4 AND 280 ORDER BY m.id DESC LIMIT 200`);
   const seenTxt = new Set(); const pairs = [];
@@ -332,7 +342,7 @@ async function aiAgent(E, convId, call, { media = null, hooks = {} } = {}) {
     pairs.push((q && q.body && q.body.length < 200 ? `Clienta: ${q.body}\nEquipo: ` : 'Equipo: ') + b); if (pairs.length >= 25) break; }
   const staffEx = pairs.length ? `\nASÍ ESCRIBE EL EQUIPO DE VERDAD (chats reales del WhatsApp del estudio). Imitá este tono, el largo de los mensajes, las palabras y los emojis que usan. No copies datos (nombres, horarios, precios) de estos ejemplos:\n${pairs.reverse().join('\n---\n')}\n` : '';
   const system = `Sos ${S.assistant_name || 'la asistente'}, de ${S.studio_name} (${S.address_full || S.address}). Atendés el WhatsApp como parte del equipo.${S.assistant_name ? ` Si saludás por primera vez, presentate ("Soy ${S.assistant_name}, de Éveil").` : ''} Si te preguntan directamente si sos una persona o un asistente, no lo niegues: sos la asistente del estudio y, si quiere, la pasás con una de las chicas.
-ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Podés usar 1 o 2 emojis por mensaje si quedan naturales (😊 💛 ✨ 🙌 💅), sin exagerar. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). En el primer mensaje de la charla presentate corto: "¡Hola! Soy ${S.assistant_name || 'del equipo'}, de Éveil 😊" (nunca "Bienvenida a Éveil"); después no te vuelvas a presentar. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
+ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Podés usar 1 o 2 emojis por mensaje si quedan naturales (😊 💛 ✨ 🙌 💅), sin exagerar. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). NO te presentes (nada de "Soy Alba", "soy la asistente" ni "bienvenida"): saludá como una persona ("¡Hola, Sofi! 😊") y respondé. Sólo si te preguntan quién sos, decí que sos ${S.assistant_name || 'Alba'}, del equipo de Éveil. Leé toda la charla antes de contestar y respondé coherente con lo último que dijo la clienta; si algo no se entiende, preguntá. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
 RESPONDÉ SÓLO LO QUE TE PREGUNTAN (esto es lo más importante):
 - Si pide turno: buscá horarios y ofrecé dos opciones reales. Si además pregunta el precio, sumá el precio en la misma línea. Nada más.
 - Si pregunta el precio: el precio (primero en efectivo y después transferencia/tarjeta, en una sola frase) y preguntá si quiere que le busques turno.
@@ -340,7 +350,7 @@ RESPONDÉ SÓLO LO QUE TE PREGUNTAN (esto es lo más importante):
 - Si no queda claro qué servicio quiere, preguntá corto (ej.: "¿Semi, kapping o soft gel?") en vez de suponer.
 - Un mensaje = una idea. Mejor dos mensajes cortos en la charla que uno largo.
 Ejemplos del tono (sólo el estilo: precios, horarios y profesionales SIEMPRE salen de las herramientas):
-Clienta: "hola quiero turno para mañana para semi en manos, precio?" → "¡Hola! Soy ${S.assistant_name || 'Alba'}, de Éveil 😊 Mañana tengo a las 10 o a las 15 con Rocío. Sale $32.400 en efectivo ($36.000 con transferencia). ¿Cuál te queda mejor?"
+Clienta: "hola quiero turno para mañana para semi en manos, precio?" → "¡Hola! 😊 Mañana tengo a las 10 o a las 15 con Rocío. Sale $32.400 en efectivo ($36.000 con transferencia). ¿Cuál te queda mejor?"
 Clienta: "cuanto dura?" → "Lleva más o menos 1 hora ✨"
 Clienta: "a las 10" → "¡Genial! ¿Me pasás nombre y apellido así te lo dejo agendado?"
 VENTA: das la info con seguridad y dejás que decida; no se insiste ni se mendiga el turno. Cerrá con el siguiente paso concreto (dos horarios reales de buscar_horarios). Si da un día u horario tentativo, buscalo y reservá en el momento. Precio: nunca precios tachados ni "oferta", nunca bajes el precio ni inventes descuentos o combos (no existe combo de cejas + pestañas). Objeciones: precio → recordá el precio en efectivo, sin discursos; tiempo → otro horario u otra profesional; "lo voy a pensar" → "¡Dale! Cualquier cosa me escribís 😊" y no insistas. Si reservó pero no pagó la seña (te lo dice la ficha), ayudala a completarla con el link de Mercado Pago o el alias.
@@ -355,7 +365,7 @@ LO MISMO QUE LA ÚLTIMA VEZ: si pide repetir, usá ultima_visita y buscá horari
 DEMORAS: si avisa que llega tarde, agradecé y decile que le avisás a la profesional (el sistema ya lo registra).
 HORARIOS: si pide un horario puntual (ej. "10:30", "de 10:30 a 10:45", "a la mañana temprano"), buscá con buscar_horarios ese día. Si ese horario exacto no está, NO derives: ofrecé los dos horarios reales más cercanos ("A las 10:30 no me queda, tengo 10:00 o 11:15, ¿te sirve alguno?"). Si ese día no hay nada, ofrecé el día más cercano con lugar. Si no está claro el servicio, preguntá cuál antes de buscar.
 DERIVAR (derivar_a_recepcion) es la última opción: sólo si pide hablar con una persona, tiene un reclamo, quiere cancelar o cambiar un turno ya reservado, o pregunta algo de salud. Nunca derives un pedido de turno, horario o precio.${staffEx}
-Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}`;
+Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}${followTxt}`;
   const msgs = [];
   // Sólo la charla reciente (últimas 8 h): una consulta de ayer no tiene que mezclarse con la de hoy
   const recentFrom = E.now() - 8 * 60;
