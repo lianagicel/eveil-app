@@ -148,9 +148,12 @@ export function extend(E) {
   });
 
   // ---------------- turnos con varios servicios ----------------
+  // Teléfono de afuera de Argentina (con código de país distinto de 54): no se pide seña, porque muchas no pueden transferir desde el exterior
+  E.isForeignPhone = ph => { const d = String(ph || '').replace(/\D/g, ''); return d.length >= 11 && !d.startsWith('54'); };
   const proDeposit = (proId, clientId, list) => {
     const st = S(); if (!st.sena_required) return 0;
-    const c = clientId && get('SELECT sena_exempt FROM clients WHERE id=?', [clientId]); if (c && c.sena_exempt) return 0;
+    const c = clientId && get('SELECT sena_exempt, phone FROM clients WHERE id=?', [clientId]); if (c && c.sena_exempt) return 0;
+    if (c && st.sena_foreign_exempt !== false && E.isForeignPhone(c.phone)) return 0;
     const p = get('SELECT deposit_percent FROM professionals WHERE id=?', [proId]);
     const pct = p && p.deposit_percent != null ? p.deposit_percent : st.deposit_percent;
     return Math.round(list * pct / 100 / 100) * 100;
@@ -245,7 +248,8 @@ export function extend(E) {
   };
   // reservas que hace la asistente por WhatsApp: mismo token, historial y vencimiento de seña
   const book1 = E.book;
-  E.book = q => { const r = book1(q); if (r.ok) { const id = r.appointment.id; run('UPDATE appointments SET token=COALESCE(token, ?), booked_by=COALESCE(booked_by, ?) WHERE id=?', [rnd(), q.source === 'recepcion' ? 'staff' : q.source || 'whatsapp', id]);
+  E.book = q => { const r = book1(q); if (r.ok) { const id = r.appointment.id;
+    if (proDeposit(r.appointment.pro_id, q.clientId, 1e6) === 0) { run(`UPDATE appointments SET deposit_amount=0, status=CASE WHEN status='pendiente_sena' THEN 'confirmado' ELSE status END WHERE id=?`, [id]); r.appointment = E.getAppt(id); } run('UPDATE appointments SET token=COALESCE(token, ?), booked_by=COALESCE(booked_by, ?) WHERE id=?', [rnd(), q.source === 'recepcion' ? 'staff' : q.source || 'whatsapp', id]);
     E.log(id, q.source === 'recepcion' ? 'Recepción' : (S().assistant_name || 'Asistente') + ' (WhatsApp)', 'Reservó', `${r.appointment.service_name} · ${fmtDate(r.appointment.date)} ${r.appointment.time}`); scheduleDeadline(id); return { ...r, appointment: E.getAppt(id) }; } return r; };
   E.bookRepeat = (q) => {
     const first = E.bookMulti(q); if (!first.ok || !q.repeat) return first;
@@ -763,7 +767,8 @@ export function extend(E) {
   E.publicTimes = ({ proId, serviceIds, date }) => { const { duration } = E.comboOf(serviceIds); return E.freeTimes({ proId, date, duration }).map(t => t.time); };
   E.publicBook = ({ proId, serviceIds, date, time, phone, first_name, last_name, email, birthdate, accept }) => {
     const st = S(); if (st.terms_active && !accept) return { ok: false, reason: 'TERMINOS' };
-    const ph = normAR(cleanPhone(phone)); if (ph.length < 12) return { ok: false, reason: 'TELEFONO' };
+    const raw = String(phone || '').trim(), intl = /^(\+|00)/.test(raw) && !/^(\+|00)\s*54/.test(raw);
+    const ph = intl ? raw.replace(/\D/g, '').replace(/^00/, '') : normAR(cleanPhone(phone)); if (ph.length < (intl ? 10 : 12)) return { ok: false, reason: 'TELEFONO' };
     if (!first_name || !last_name) return { ok: false, reason: 'NOMBRE' };
     if (!E.prosFor(serviceIds).some(p => p.id === Number(proId))) return { ok: false, reason: 'PRO_CANT' };
     if (!E.publicTimes({ proId, serviceIds, date }).includes(time)) return { ok: false, reason: 'SLOT_TAKEN' };
