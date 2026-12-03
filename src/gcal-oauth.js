@@ -76,9 +76,8 @@ export function createGcalOAuth(E, { cfg, publicUrl, secret, fetchImpl = globalT
     const now = E.now(), from = now - 2 * 1440, to = now + 90 * 1440;
     return db.all(`SELECT a.id, a.service_id, a.price, a.date, a.start_min, a.end_min, a.status, a.deposit_amount, a.deposit_paid, a.booked_by, a.source, a.team_notes, c.first_name, c.last_name, p.name AS pro_name
       FROM appointments a JOIN clients c ON c.id=a.client_id JOIN professionals p ON p.id=a.pro_id
-      WHERE a.deleted_at IS NULL AND a.start_min>=? AND a.start_min<=? AND a.status IN ('pendiente_sena','confirmado','realizado') AND a.pro_id IN (${ag.map(Number).join(',')})`, [from, to])
-      // las reservas web sin seña todavía no son turnos dados
-      .filter(a => !(a.status === 'pendiente_sena' && a.booked_by === 'cliente' && a.source !== 'importado'));
+      WHERE a.deleted_at IS NULL AND a.start_min>=? AND a.start_min<=? AND a.status IN ('pendiente_sena','confirmado','realizado') AND a.pro_id IN (${ag.map(Number).join(',')})`, [from, to]);
+      // todos los turnos ocupan el horario, también las reservas web que esperan la seña (salen con ⏳ "Seña: pendiente")
   }
   const pad = n => String(n).padStart(2, '0');
   const iso = (date, min) => { const m = ((min % 1440) + 1440) % 1440; return `${date}T${pad(Math.floor(m / 60))}:${pad(m % 60)}:00`; };
