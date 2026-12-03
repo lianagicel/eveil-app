@@ -112,7 +112,7 @@ async function autoVerifyReceipt(kind, token) {
   try {
     if (kind === 'turno') { const a = E.byToken(token); if (!a) return; const f = E.db.get('SELECT * FROM files WHERE appointment_id=? ORDER BY id DESC LIMIT 1', [a.id]);
       const d = await aiReadReceipt(f?.data); if (!d) return; const r = E.chatReceipt({ appointmentId: a.id, fileId: f.id, by: (E.settings().assistant_name || 'Alba') + ' (web)', ...d });
-      if (r.ok && !E.emailCovers(a.client_id)) { const conv = E.convForClient(a.client_id); E.sendToConv(conv.id, { author: 'auto', template: 'eveil_sena_confirmada', params: [a.first_name || '', a.service_name, r.cuando], text: `¡Recibimos tu seña, ${a.first_name || ''}! Tu turno de ${lc(a.service_name)} ${r.cuando} quedó confirmado 💛` }); }
+      if (r.ok) E.notifySena(a.id);
     } else { const g = E.db.get('SELECT * FROM giftcards WHERE token=?', [token]); const f = g && E.getFile(g.receipt_id); const d = await aiReadReceipt(f?.data); if (d) E.giftReceiptCheck({ token, ...d }); }
     syncCalendars();
   } catch (e) { console.error('[comprobante IA]', e.message); }
