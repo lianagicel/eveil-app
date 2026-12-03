@@ -299,6 +299,7 @@ const AI_TOOLS = [
   { name: 'reservar', description: 'Reserva una de las opciones devueltas por buscar_horarios. Devuelve el estado real del turno.', input_schema: { type: 'object', properties: { opcion: { type: 'integer' } }, required: ['opcion'] } },
   { name: 'guardar_nombre', description: 'Guarda nombre y apellido de la clienta.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' } }, required: ['nombre', 'apellido'] } },
   { name: 'info_estudio', description: 'Dirección, horario, seña, políticas, cuidados y preguntas frecuentes del estudio. Usalo antes de responder cualquier consulta sobre políticas o cuidados.', input_schema: { type: 'object', properties: {} } },
+  { name: 'confirmar_asistencia', description: 'La clienta confirma que viene a su próximo turno (por ejemplo responde "confirmo" o "sí, voy" al recordatorio). Marca la asistencia confirmada de sus turnos de las próximas 48 h.', input_schema: { type: 'object', properties: {} } },
   { name: 'ver_ficha', description: 'Datos guardados de la clienta (nombre, etiquetas, Éveil Club).', input_schema: { type: 'object', properties: {} } },
   { name: 'derivar_a_recepcion', description: 'Pasa el chat a una persona del equipo y pausa las respuestas automáticas. Usalo SÓLO si pide hablar con una persona, tiene un reclamo, quiere cancelar o cambiar un turno ya reservado, o pregunta algo de salud. NO lo uses para pedidos de turno, horarios, precios ni dudas de servicios: eso lo resolvés vos.', input_schema: { type: 'object', properties: { motivo: { type: 'string' } }, required: ['motivo'] } },
   { name: 'reportar_reclamo', description: 'La clienta se queja o muestra un problema después de un servicio (también por foto). Pasa el chat a Liana, frena las respuestas automáticas y le avisa al momento.', input_schema: { type: 'object', properties: { motivo: { type: 'string', description: 'Qué pasó, en pocas palabras' }, gravedad: { type: 'string', enum: ['normal', 'alta'], description: 'alta si hay algo de salud (irritación, ardor, hinchazón, herida, reacción)' }, descripcion_foto: { type: 'string', description: 'Si mandó foto: qué se ve' } }, required: ['motivo', 'gravedad'] } },
@@ -324,6 +325,9 @@ async function aiAgent(E, convId, call, { media = null, hooks = {} } = {}) {
   const today = absDate(E.now());
   const kbIdx = E.kbIndex();
   const pend = E.db.get(`SELECT id FROM appointments WHERE client_id=? AND status='pendiente_sena' AND deleted_at IS NULL AND date>=? LIMIT 1`, [c.id, today]);
+  // Próximos turnos de la clienta (para que nunca diga "no me figura ningún turno")
+  const nextAppts = E.db.all(`SELECT id FROM appointments WHERE client_id=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') AND start_min>=? ORDER BY start_min LIMIT 5`, [c.id, E.now() - 60]).map(x => E.getAppt(x.id));
+  const nextTxt = nextAppts.length ? `\nPRÓXIMOS TURNOS DE ESTA CLIENTA (datos reales): ` + nextAppts.map(a => `${a.date === today ? 'hoy' : prettyDate(a.date)} ${a.time} ${a.service_name}${a.items && a.items.length ? ' + ' + a.items.map(i => i.name || i.service_name).join(' + ') : ''} con ${a.pro_name} (${a.status === 'confirmado' ? 'confirmado' : 'esperando seña'}${a.attendance_confirmed_at ? ', ya confirmó asistencia' : ''})`).join('; ') + '. Si responde "confirmo", "sí voy" o similar a un recordatorio, usá confirmar_asistencia y contestale corto ("¡Genial, te esperamos! 💛"). Si quiere cancelar o cambiar uno de estos turnos, derivá.' : '\nEsta clienta no tiene turnos próximos.';
   // Charla de seguimiento después del servicio (la empezó el estudio a los 2-3 días)
   let followTxt = '';
   const fu = conv.state && conv.state.followup;
@@ -343,6 +347,7 @@ async function aiAgent(E, convId, call, { media = null, hooks = {} } = {}) {
   const staffEx = pairs.length ? `\nASÍ ESCRIBE EL EQUIPO DE VERDAD (chats reales del WhatsApp del estudio). Imitá este tono, el largo de los mensajes, las palabras y los emojis que usan. No copies datos (nombres, horarios, precios) de estos ejemplos:\n${pairs.reverse().join('\n---\n')}\n` : '';
   const system = `Sos ${S.assistant_name || 'la asistente'}, de ${S.studio_name} (${S.address_full || S.address}). Atendés el WhatsApp como parte del equipo.${S.assistant_name ? ` Si saludás por primera vez, presentate ("Soy ${S.assistant_name}, de Éveil").` : ''} Si te preguntan directamente si sos una persona o un asistente, no lo niegues: sos la asistente del estudio y, si quiere, la pasás con una de las chicas.
 ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Podés usar 1 o 2 emojis por mensaje si quedan naturales (😊 💛 ✨ 🙌 💅), sin exagerar. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). NO te presentes (nada de "Soy Alba", "soy la asistente" ni "bienvenida"): saludá como una persona ("¡Hola, Sofi! 😊") y respondé. Sólo si te preguntan quién sos, decí que sos ${S.assistant_name || 'Alba'}, del equipo de Éveil. Leé toda la charla antes de contestar y respondé coherente con lo último que dijo la clienta; si algo no se entiende, preguntá. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
+NO TE REPITAS: no repitas en un mismo mensaje lo mismo con otras palabras, ni vuelvas a mandar información que ya diste en la charla (precio, horarios, dirección, descripción) salvo que te la pidan de nuevo. Si la clienta sólo agradece, reacciona o dice "ok", contestá muy corto o nada que agregue info.
 RESPONDÉ SÓLO LO QUE TE PREGUNTAN (esto es lo más importante):
 - Si pide turno: buscá horarios y ofrecé dos opciones reales. Si además pregunta el precio, sumá el precio en la misma línea. Nada más.
 - Si pregunta el precio: el precio (primero en efectivo y después transferencia/tarjeta, en una sola frase) y preguntá si quiere que le busques turno.
@@ -364,8 +369,9 @@ ${E.complaintPrompt ? E.complaintPrompt() : ''}
 LO MISMO QUE LA ÚLTIMA VEZ: si pide repetir, usá ultima_visita y buscá horarios de esos servicios con la misma profesional. Si la ficha tiene preferencias (color, forma, si prefiere charlar), usalas con naturalidad sin decir que están anotadas.
 DEMORAS: si avisa que llega tarde, agradecé y decile que le avisás a la profesional (el sistema ya lo registra).
 HORARIOS: si pide un horario puntual (ej. "10:30", "de 10:30 a 10:45", "a la mañana temprano"), buscá con buscar_horarios ese día. Si ese horario exacto no está, NO derives: ofrecé los dos horarios reales más cercanos ("A las 10:30 no me queda, tengo 10:00 o 11:15, ¿te sirve alguno?"). Si ese día no hay nada, ofrecé el día más cercano con lugar. Si no está claro el servicio, preguntá cuál antes de buscar.
+ASESORAMIENTO: si pregunta qué le conviene hacerse (uñas comidas, cortas, quebradizas, etc.), primero buscá en info_estudio y buscar_biblioteca y seguí esas indicaciones al pie de la letra. Si no está claro o depende de cómo tiene las uñas, pedile una foto antes de recomendar. Nunca recomiendes un servicio por intuición.
 DERIVAR (derivar_a_recepcion) es la última opción: sólo si pide hablar con una persona, tiene un reclamo, quiere cancelar o cambiar un turno ya reservado, o pregunta algo de salud. Nunca derives un pedido de turno, horario o precio.${staffEx}
-Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}${followTxt}`;
+Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}${nextTxt}${followTxt}`;
   const msgs = [];
   // Sólo la charla reciente (últimas 8 h): una consulta de ayer no tiene que mezclarse con la de hoy
   const recentFrom = E.now() - 8 * 60;
@@ -394,6 +400,8 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
       else if (u.name === 'reservar') out = T.reservar(a.opcion);
       else if (u.name === 'guardar_nombre') out = T.guardarNombre(a.nombre, a.apellido);
       else if (u.name === 'ver_ficha') out = T.ficha();
+      else if (u.name === 'confirmar_asistencia') { const list = E.db.all(`SELECT id, token FROM appointments WHERE client_id=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') AND start_min BETWEEN ? AND ?`, [conv.client_id, E.now(), E.now() + 48 * 60]);
+        out = list.length ? { ok: true, confirmados: list.map(x => { E.db.run('UPDATE appointments SET attendance_confirmed_at=? WHERE id=?', [E.now(), x.id]); E.log && E.log(x.id, 'Clienta (WhatsApp)', 'Confirmó asistencia'); const a = E.getAppt(x.id); return `${a.service_name} ${a.time} con ${a.pro_name}`; }) } : { ok: false, error: 'No tiene turnos en las próximas 48 h' }; }
       else if (u.name === 'info_estudio') out = T.infoEstudio();
       else if (u.name === 'derivar_a_recepcion') out = T.derivar(a.motivo || 'Derivada automáticamente');
       else if (u.name === 'dar_de_baja') out = T.baja();
@@ -431,6 +439,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (media && media.dataUrl && !r.duplicate) { media.fileId = E.saveFile({ kind: 'wa_media', dataUrl: media.dataUrl, name: 'WhatsApp' }); E.db.run('UPDATE messages SET media_id=? WHERE id=(SELECT MAX(id) FROM messages WHERE conversation_id=?)', [media.fileId, r.conv.id]); }
       if (r.duplicate) return { duplicate: true };
       if (r.conv.paused) return { paused: true, reply: null };
+      if (/^\[(reaction|reacción|sticker)\]$/i.test(String(text || '').trim())) return { reply: null, engine: 'reaccion' };
       // Audios: Alba no los puede escuchar; pide que lo escriba y avisa al equipo
       if (isAudio) { E.setAttention(r.conv.id, 'Mandó un audio: escuchalo en el celular');
         const fn = E.getClient(r.conv.client_id).first_name;
@@ -460,6 +469,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         try {
           const before = E.getConv(r.conv.id).paused;
           const out = await aiAgent(E, r.conv.id, ai, { media, hooks });
+          for (const m of E.messages(r.conv.id).slice(-14)) String(m.body || '').replace(/\d[\d.]*/g, n => { out.facts.add(n.replace(/\./g, '')); return n; });
           if (invented(out.text, out.facts)) {
             log('IA descartada por dato no verificado: ' + out.text);
             E.handoff(r.conv.id, 'La IA intentó dar un dato no verificado; revisar el chat');
