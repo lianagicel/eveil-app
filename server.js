@@ -265,6 +265,17 @@ async function rpc(method, args, user) {
       writeSecrets(s); applyWaSecrets(s); E.setSetting('wa_live', true); E.setSetting('wa_test_mode', true);
       return { ok: true, number: s.wa_number_info };
     }
+    if (method === 'waRefresh') {
+      const s = readSecrets(); if (!s.wa_api_key) throw new Error('Falta la API key de YCloud.');
+      const tmp = { provider: 'ycloud', apiKey: s.wa_api_key };
+      const nums = await ycPhoneNumbers(tmp); if (!nums.length) return { ok: false, reason: 'YCloud todavía no muestra el número (puede tardar unos minutos).' };
+      const want = String(E.settings().studio_wa || '').replace(/\D/g, '').slice(-8);
+      const n = nums.find(x => String(x.phoneNumber || '').replace(/\D/g, '').endsWith(want)) || nums[0];
+      Object.assign(s, { wa_from: '+' + String(n.phoneNumber).replace(/\D/g, ''), wa_waba: n.wabaId || '',
+        wa_number_info: { phone: n.phoneNumber, name: n.verifiedName || n.displayName || '', quality: n.qualityRating || '', status: n.status || '', coexistence: n.isOnBizApp ?? n.coexistence ?? null } });
+      writeSecrets(s); applyWaSecrets(s); try { tplCache.at = 0; } catch (e) {}
+      return { ok: true, waba: n.wabaId, number: s.wa_number_info, all: nums.map(x => ({ p: x.phoneNumber, w: x.wabaId, st: x.status })) };
+    }
     if (method === 'waDisconnect') { const s = readSecrets(); for (const k of Object.keys(s)) if (k.startsWith('wa_')) delete s[k]; writeSecrets(s);
       Object.assign(wa, waConfig()); E.setSetting('wa_live', false); return { ok: true }; }
     if (method === 'waTemplates') {
