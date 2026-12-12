@@ -178,3 +178,18 @@ export const kpCreateTemplate = (cfg, t) => kp(cfg, `${KP}/${encodeURIComponent(
 export const listTemplates = cfg => cfg.provider === 'kapso' ? kpTemplates(cfg) : ycTemplates(cfg);
 export const createTemplate = (cfg, t) => cfg.provider === 'kapso' ? kpCreateTemplate(cfg, t) : ycCreateTemplate(cfg, t);
 export const hasTemplateApi = cfg => cfg.provider === 'ycloud' || cfg.provider === 'kapso';
+
+// Audios: Kapso los transcribe y lo manda en su propio formato de aviso (message.kapso.transcript.text)
+export function parseKapsoTranscripts(body) {
+  const out = [];
+  for (const it of kapsoItems(body)) { const m = it.message || {}; const k = m.kapso || {};
+    if (k.direction !== 'inbound' || !(m.type === 'audio' || m.type === 'voice' || m.audio || m.voice)) continue;
+    const t = (k.transcript?.text || m.transcript?.text || String(k.content || '').match(/Transcript:\s*([\s\S]+)/i)?.[1] || '').trim();
+    if (t) out.push({ from: digits(m.from || it.conversation?.phone_number), text: t, waId: m.id, profile: it.conversation?.contact_name || null }); }
+  return out;
+}
+export const isAudioMeta = body => { const ids = [];
+  for (const entry of body?.entry || []) for (const ch of entry.changes || []) for (const m of ch.value?.messages || []) if (m.type === 'audio' || m.type === 'voice') ids.push(m.id);
+  return ids; };
+export const kpCreateKapsoWebhook = (cfg, url, secret) => kp(cfg, `${KPP}/whatsapp/phone_numbers/${encodeURIComponent(cfg.phoneNumberId)}/webhooks`, { method: 'POST',
+  body: JSON.stringify({ whatsapp_webhook: { url, kind: 'kapso', events: ['whatsapp.message.received'], secret_key: secret, active: true, payload_version: 'v2' } }) }).then(j => j.data || j);
