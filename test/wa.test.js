@@ -86,3 +86,11 @@ test('Kapso: firma, envío con formato Meta y avisos (crudo de Meta y formato Ka
   // lo que manda Alba por la API (origin cloud_api, saliente) no cuenta como eco del equipo
   assert.strictEqual(parseEchoes({ message: { id: 'x', to: '1', kapso: { direction: 'outbound', origin: 'cloud_api' } } }).length, 0);
 });
+
+test('Alba escribe sin ¿ ni ¡ de apertura (el equipo sí puede)', () => {
+  const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
+  const r = E.recordInbound('5491155550009', 'Hola', 'Ana', 'wamid.h1');
+  const a = E.sendToConv(r.conv.id, { text: '¡Hola, Ana! 😊 ¿Qué te gustaría hacerte?', author: 'lia' });
+  assert.strictEqual(a.body, 'Hola, Ana! 😊 Qué te gustaría hacerte?');
+  const b = E.sendToConv(r.conv.id, { text: '¿Te sirve?', author: 'recepcion' }); assert.strictEqual(b.body, '¿Te sirve?');
+});
