@@ -141,7 +141,7 @@ function localAgent(E, convId, text) {
     if (r.error === 'HORARIO_RECIEN_OCUPADO') { const h = T.horarios({ servicio_id: E.getConv(convId).state.serviceId }); return 'Uy, justo me ganaron ese horario 😅 ' + (h.opciones.length ? `Tengo ${list(h)}, ¿alguno te queda bien?` : '¿Qué otro día te vendría bien?'); }
     return 'Uy, no pude agendar ese horario 😕 ¿Probamos con otro?';
   };
-  const list = () => E.slotsText(E.getConv(convId).state.offered || []);
+  const list = () => E.slotsText(E.getConv(convId).state.offered || []) + ' ⏰';
   const offer = (svcId, q = {}) => {
     const h = T.horarios({ servicio_id: svcId, ...q });
     if (h.motivo === 'PRO_CANT') { save({ proId: null }); const quienes = h.profesionales_que_lo_hacen; return `${q.profesional} no hace ${h.servicio}, pero ${quienes.join(' y ')} ${quienes.length > 1 ? 'lo hacen' : 'lo hace'} muy bien. ¿Te busco un lugar con ${quienes.length > 1 ? 'alguna de ellas' : 'ella'}?`; }
@@ -206,7 +206,7 @@ function localAgent(E, convId, text) {
       const ranked = menu.map(x => [x, score(x)]).filter(([, sc]) => sc > 0).sort((a, b) => b[1] - a[1]);
       if (ranked.length && (ranked.length === 1 || ranked[0][1] > ranked[1][1])) picked = ranked[0][0];
       else if (ranked.length > 1) { const sub = ranked.filter(([, sc]) => sc === ranked[0][1]).map(([x]) => x); save({ catMenu: sub.map(x => x.id), offered: [] });
-        return 'Tengo estas opciones:\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número 😊'; }
+        return 'Tengo estas opciones 💸\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número 😊'; }
     }
   }
 
@@ -237,7 +237,7 @@ function localAgent(E, convId, text) {
     return `¡Dale, ${cuando}! ¿Qué te gustaría hacerte? Manos, pies, cejas o pestañas 😊`; }
   // Varios servicios con el mismo nombre ("pelo por pelo"): que elija
   if (!picked && svc0 && svc0._ties && svc0._ties.length > 1) { const sub = svc0._ties.slice(0, 10); save({ catMenu: sub.map(x => x.id), offered: [], unknown: 0 });
-    return 'Tengo estas opciones:\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número o el nombre 😊'; }
+    return 'Tengo estas opciones 💸\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número o el nombre 😊'; }
   // Pidió una o varias categorías (manos, pies, cejas, pestañas…): le mostramos los servicios con precio para que elija
   if (!svc0 && cats.length) {
     let use = cats.map(c => c[0]); if (use.includes('manos') && use.includes('pies')) use = ['combos', ...use];
@@ -246,7 +246,7 @@ function localAgent(E, convId, text) {
     else if (opts.length) { save({ catMenu: opts.map(x => x.id), offered: [], unknown: 0 });
       const eff = x => money(Math.round(x.price * (100 - S.cash_discount) / 100));
       const label = cats.map(c => c[2]).join(' y ');
-      return `¡Dale! En ${label} tenemos:\n\n` + opts.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${eff(x)} en efectivo)`).join('\n') + `\n\n¿Cuál te gustaría? Contestame con el número o el nombre y te paso horarios 😊`; }
+      return `Dale! En ${label} tenemos 💸\n\n` + opts.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${eff(x)} en efectivo)`).join('\n') + `\n\n¿Cuál te gustaría? Contestame con el número o el nombre y te paso horarios 😊`; }
   }
   const svc = svc0 || picked;
   if (svc && st.catMenu) save({ catMenu: null });
@@ -346,7 +346,7 @@ async function aiAgent(E, convId, call, { media = null, hooks = {} } = {}) {
     pairs.push((q && q.body && q.body.length < 200 ? `Clienta: ${q.body}\nEquipo: ` : 'Equipo: ') + b); if (pairs.length >= 25) break; }
   const staffEx = pairs.length ? `\nASÍ ESCRIBE EL EQUIPO DE VERDAD (chats reales del WhatsApp del estudio). Imitá este tono, el largo de los mensajes, las palabras y los emojis que usan. No copies datos (nombres, horarios, precios) de estos ejemplos:\n${pairs.reverse().join('\n---\n')}\n` : '';
   const system = `Sos ${S.assistant_name || 'la asistente'}, de ${S.studio_name} (${S.address_full || S.address}). Atendés el WhatsApp como parte del equipo. Si te preguntan directamente si sos una persona o un asistente, no lo niegues: sos la asistente del estudio y, si quiere, la pasás con una de las chicas.
-ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Podés usar 1 o 2 emojis por mensaje si quedan naturales (😊 💛 ✨ 🙌 💅), sin exagerar. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). NO te presentes (nada de "Soy Alba", "soy la asistente" ni "bienvenida"): saludá como una persona ("¡Hola, Sofi! 😊") y respondé. Sólo si te preguntan quién sos, decí que sos ${S.assistant_name || 'Alba'}, del equipo de Éveil. Leé toda la charla antes de contestar y respondé coherente con lo último que dijo la clienta; si algo no se entiende, preguntá. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
+ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Escribí con emojis como una chica del equipo: 1 a 3 por mensaje, cálidos (💛 🥰 😊 ✨ 🙌 💅). Cuando des un precio sumá 💸, y cuando hables de horarios, días o duración sumá ⏰. Signos como en el chat: NUNCA uses ¿ ni ¡ de apertura (escribí "Qué día te queda bien?", "Genial!"), sólo el signo final. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). NO te presentes (nada de "Soy Alba", "soy la asistente" ni "bienvenida"): saludá como una persona ("¡Hola, Sofi! 😊") y respondé. Sólo si te preguntan quién sos, decí que sos ${S.assistant_name || 'Alba'}, del equipo de Éveil. Leé toda la charla antes de contestar y respondé coherente con lo último que dijo la clienta; si algo no se entiende, preguntá. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
 NO TE REPITAS: no repitas en un mismo mensaje lo mismo con otras palabras, ni vuelvas a mandar información que ya diste en la charla (precio, horarios, dirección, descripción) salvo que te la pidan de nuevo. Si la clienta sólo agradece, reacciona o dice "ok", contestá muy corto o nada que agregue info.
 CÓMO ATIENDE EL EQUIPO (seguí este orden, de a una pregunta por mensaje, salvo que la clienta ya te haya dado el dato):
 1) Si pide turno sin decir qué: "¡Hola! Sí, ¿qué servicio te querías hacer?".

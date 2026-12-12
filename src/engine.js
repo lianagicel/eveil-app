@@ -565,6 +565,7 @@ export function createEngine(db, opts = {}) {
   };
   E.inWindow = conv => conv.last_in != null && E.now() - conv.last_in < 24 * 60;
   // Dentro de 24 h: texto libre. Fuera: sólo plantilla aprobada.
+  E.humanize = t => String(t).replace(/[¿¡]+\s*/g, '');
   E.sendToConv = (convId, { text, author = 'lia', template = null, params = null, jobId = null, image = null }) => {
     const conv = E.getConv(convId); const S = E.settings();
     if (get('SELECT phone_valid FROM clients WHERE id=?', [conv.client_id])?.phone_valid === 0) {
@@ -572,6 +573,8 @@ export function createEngine(db, opts = {}) {
       return { ok: false, reason: 'SIN_TELEFONO' };
     }
     const inside = E.inWindow(conv);
+    // Alba y los mensajes automáticos escriben como una persona por WhatsApp: sin ¿ ni ¡ de apertura
+    if (author !== 'recepcion' && text) text = E.humanize(text);
     let body = text, tpl = null;
     if (!inside) {
       if (!template) { run('INSERT INTO messages(conversation_id, direction, author, body, status, created_at) VALUES(?,?,?,?,?,?)', [convId, 'out', author, text, 'bloqueado_fuera_de_ventana', E.now()]); return { ok: false, reason: 'FUERA_DE_VENTANA' }; }
