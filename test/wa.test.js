@@ -94,3 +94,12 @@ test('Alba escribe sin ¿ ni ¡ de apertura (el equipo sí puede)', () => {
   assert.strictEqual(a.body, 'Hola, Ana! 😊 Qué te gustaría hacerte?');
   const b = E.sendToConv(r.conv.id, { text: '¿Te sirve?', author: 'recepcion' }); assert.strictEqual(b.body, '¿Te sirve?');
 });
+
+test('Kapso: audio transcripto se lee como texto', async () => {
+  const { parseKapsoTranscripts, isAudioMeta } = await import('../src/whatsapp.js');
+  const a = { message: { id: 'wamid.AU', from: '5491155550001', type: 'audio', audio: { id: '9' }, kapso: { direction: 'inbound', transcript: { text: 'Hola, quería turno para cejas el martes' } } }, conversation: { contact_name: 'Ana' } };
+  assert.deepStrictEqual(parseKapsoTranscripts(a)[0], { from: '5491155550001', text: 'Hola, quería turno para cejas el martes', waId: 'wamid.AU', profile: 'Ana' });
+  assert.strictEqual(parseKapsoTranscripts({ message: { ...a.message, kapso: { direction: 'inbound' } } }).length, 0, 'sin transcripción todavía');
+  assert.strictEqual(parseKapsoTranscripts({ message: { id: 'x', type: 'text', text: { body: 'hola' }, kapso: { direction: 'inbound' } } }).length, 0, 'los textos los maneja el otro aviso');
+  assert.deepStrictEqual(isAudioMeta({ entry: [{ changes: [{ value: { messages: [{ id: 'w1', type: 'audio' }, { id: 'w2', type: 'text' }] } }] }] }), ['w1']);
+});
