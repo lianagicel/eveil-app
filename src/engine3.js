@@ -149,6 +149,7 @@ export function extend3(E) {
   E.extraHandlers.reminder = j => {
     const a = E.getAppt(j.appointment_id); const st = S();
     if (!a || a.deleted_at || !['pendiente_sena', 'confirmado'].includes(a.status)) return ['omitido', 'el turno ya no está activo'];
+    if (!E.settings().reminder_enabled) return ['omitido', 'recordatorios por WhatsApp apagados'];
     if (!j.dedupe_key.endsWith(':' + a.start_min)) return ['omitido', 'el turno se movió (hay otro recordatorio)'];
     // El recordatorio ya le llega por mail: no gastamos un WhatsApp en lo mismo.
     if (st.reminder_wa_if_email !== true && E.emailCovers(a.client_id)) return ['omitido', 'le llega por email'];
