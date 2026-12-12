@@ -175,7 +175,7 @@ VIEWS['config.alba'] = async () => {
   ${saveBtn(['assistant_name', 'kb_text', 'studio_hours_text', 'address', 'address_full', 'public_url', 'admin_email', 'ai_enabled', 'receipt_auto', 'receipt_max_days', 'meta_marketing_usd', 'usd_ars'])}
   ${meta.mode === 'demo' ? '' : await tplBox(info.templates)}`;
 };
-// ---- WhatsApp por YCloud: conectar, modo prueba y plantillas ----
+// ---- WhatsApp por Kapso: conectar, modo prueba y plantillas ----
 async function waBox(st) {
   const w = await API.call('waStatus').catch(() => ({}));
   if (w.fromEnv) return `<section class="card"><h3>WhatsApp</h3><p>🟢 Conectado con credenciales del servidor.</p>`;
@@ -183,9 +183,9 @@ async function waBox(st) {
     try { const r = await API.call('waConnect', { apiKey: k }); toast('WhatsApp conectado en modo prueba'); await loadBase(); render(); } catch (e) { $('#wa_msg').textContent = e.message; } });
   const saveTest = on(async () => { await call('saveSettings', { wa_test_mode: $('#wa_tm').checked, wa_test_numbers: v('wa_tn'), wa_echo_pause_min: Number(v('wa_ep')) || 0 }); toast('Guardado'); render(); });
   const off = on(() => confirmBox('¿Desconectar WhatsApp? Alba deja de responder y no salen recordatorios. El número sigue andando normal en el celular.', 'Desconectar', async () => { await API.call('waDisconnect'); await loadBase(); render(); }));
-  if (!w.connected) return `<section class="card"><h3>WhatsApp</h3><p>⚪ <b>Sin conectar.</b> El número sigue en el celular del local como siempre. Cuando lo conectes con YCloud, Alba va a poder responder y mandar recordatorios desde el mismo número, y las chicas siguen viendo todo en el celular.</p>
-    <label>API key de YCloud (YCloud → Developers → API Keys)<input id="wa_key" type="password" autocomplete="off" placeholder="Pegala acá"></label>
-    <div class="row"><button class="primary" onclick="${connect}">Conectar WhatsApp</button></div><p class="small" id="wa_msg"></p>
+  if (!w.connected || w.provider !== 'kapso') return `<section class="card"><h3>WhatsApp</h3><p>${w.connected ? '🟡 <b>Conectado con YCloud (ya no funciona).</b> Pegá la clave de Kapso para pasarlo.' : '⚪ <b>Sin conectar.</b>'} El número sigue en el celular del local como siempre. Cuando lo conectes con Kapso, Alba va a poder responder y mandar recordatorios desde el mismo número, y las chicas siguen viendo todo en el celular.</p>
+    <label>API key de Kapso (Kapso → Settings → API keys)<input id="wa_key" type="password" autocomplete="off" placeholder="Pegala acá"></label>
+    <div class="row"><button class="primary" onclick="${connect}">Conectar Kapso</button></div><p class="small" id="wa_msg"></p>
     <p class="small muted">Arranca en <b>modo prueba</b>: Alba sólo le contesta a los números que pongas abajo. Las clientas no reciben nada hasta que lo apagues.</p>`;
   const n = w.number || {};
   return `<section class="card"><h3>WhatsApp</h3><p>🟢 <b>Conectado</b> · ${esc(n.phone || '')}${n.name ? ' · ' + esc(n.name) : ''}${n.quality ? ' · calidad ' + esc(n.quality) : ''}</p>
@@ -194,7 +194,7 @@ async function waBox(st) {
     <label>Números de prueba (separados por coma, con código de área. Ej: 1155551234)<input id="wa_tn" value="${esc(w.test_numbers || '')}"></label>
     <label>Cuando una de las chicas responde desde el celular, Alba se calla con esa clienta durante (minutos)<input id="wa_ep" type="number" value="${w.echo_pause_min ?? 360}"></label>
     <div class="row"><button class="primary" onclick="${saveTest}">Guardar</button><button class="ghost" onclick="${off}">Desconectar</button></div>
-    <p class="small muted">Aviso de mensajes: <code>${esc(w.webhook || '')}</code> (se configuró solo en YCloud).</p>`;
+    <p class="small muted">Aviso de mensajes: <code>${esc(w.webhook || '')}</code> (se configuró solo en Kapso).</p>`;
 }
 async function tplBox(local) {
   const t = await API.call('waTemplates').catch(() => ({ connected: false, items: [] }));
