@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createEngine, nodeAdapter, TEMPLATES, lc } from './src/engine.js';
 import { seedEveil } from './src/seed.js';
 import { createLia, anthropicClient } from './src/lia.js';
-import { waConfig, waReady, verifySignature, verifyYCloud, parseWebhook, parseEchoes, sendWhatsApp, downloadMedia, ycPhoneNumbers, ycWebhooks, ycCreateWebhook, ycTemplates, ycCreateTemplate, verifyKapso, kpPhoneNumbers, kpWebhooks, kpCreateWebhook, kpUpdateWebhook, listTemplates, createTemplate, hasTemplateApi } from './src/whatsapp.js';
+import { waConfig, waReady, verifySignature, verifyYCloud, parseWebhook, parseEchoes, sendWhatsApp, downloadMedia, ycPhoneNumbers, ycWebhooks, ycCreateWebhook, ycTemplates, ycCreateTemplate, verifyKapso, kpPhoneNumbers, kpWebhooks, kpCreateWebhook, kpUpdateWebhook, kpCreateKapsoWebhook, parseKapsoTranscripts, isAudioMeta, listTemplates, createTemplate, hasTemplateApi } from './src/whatsapp.js';
 import { runScenarios } from './src/scenarios.js';
 import { gcalConfig, createGcal, syncPending } from './src/gcal.js';
 import { createGcalOAuth } from './src/gcal-oauth.js';
@@ -28,7 +28,15 @@ const sqlite = new DatabaseSync(DB_PATH);
 sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
 const wa = waConfig();
 let flushing = false;
-const E = createEngine(nodeAdapter(sqlite), { onOutbound: () => setImmediate(() => { flushOutbox(); flushStaffAlerts(); }) }).init();
+// Alba no contesta al segundo: espera como una persona que lee y escribe (12 a 40 s según el largo)
+const notBefore = new Map();
+const humanDelayMs = text => Math.min(40_000, 12_000 + String(text || '').length * 60 + Math.floor(Math.random() * 6_000));
+const E = createEngine(nodeAdapter(sqlite), { onOutbound: id => {
+  try { const m = sqlite.prepare('SELECT author, template, body FROM messages WHERE id=?').get(id);
+    if (m && m.author === 'lia' && !m.template) { const ms = humanDelayMs(m.body); notBefore.set(id, Date.now() + ms); setTimeout(function retry() { if (flushing) return setTimeout(retry, 2_000); flushOutbox(); }, ms + 200); return; } } catch (e) {}
+  setImmediate(() => { flushOutbox(); flushStaffAlerts(); }); } }).init();
+// Mensaje largo de Alba: como mucho 2 mensajes (corta en el primer párrafo); los cortos van en uno
+const splitHuman = t => { const s = String(t || ''); const i = s.indexOf('\n\n'); if (s.length < 220 || i < 15 || i > s.length - 15) return [s]; return [s.slice(0, i).trim(), s.slice(i + 2).trim()]; };
 if (seedEveil(E, { demo: env.SEED_DEMO === 'true' })) console.log('Base creada con el catálogo, agendas y horarios de Éveil');
 if (env.PUBLIC_URL) E.setSetting('public_url', env.PUBLIC_URL.replace(/\/$/, ''));
 // Claves cargadas desde el panel (Configuración → Cobro de señas). Archivo privado junto a la base, nunca se devuelve al navegador.
@@ -155,13 +163,18 @@ async function flushOutbox() {
   try {
     const pending = E.db.all(`SELECT m.*, c.phone FROM messages m JOIN conversations v ON v.id=m.conversation_id JOIN clients c ON c.id=v.client_id WHERE m.status='pendiente_envio' ORDER BY m.id LIMIT 50`);
     for (const m of pending) {
+      if ((notBefore.get(m.id) || 0) > Date.now()) continue; // todavía "escribiendo"
+      notBefore.delete(m.id);
       if (E.db.run(`UPDATE messages SET status='enviando' WHERE id=? AND status='pendiente_envio'`, [m.id]).changes !== 1) continue;
       if (!waReady(wa) || !E.settings().wa_live) { E.db.run(`UPDATE messages SET status='simulado' WHERE id=?`, [m.id]); continue; }
       if (m.template && hasTemplateApi(wa)) { const ok = await approvedTemplates(); if (ok && !ok.has(m.template)) { E.db.run(`UPDATE messages SET status='simulado', body=body||? WHERE id=?`, ['\n[no se envió: Meta todavía no aprobó este mensaje automático]', m.id]); continue; } }
       if (!E.waTestAllowed(m.phone)) { E.db.run(`UPDATE messages SET status='simulado', body=body||? WHERE id=?`, ['\n[modo prueba: no se envió]', m.id]); continue; }
       try {
         const img = m.media_id ? `${E.settings().public_url}/media/${m.media_id}?k=${mediaSig(m.media_id)}` : null;
-        const id = await sendWhatsApp(wa, m.phone, m.template ? { template: m.template, params: JSON.parse(m.template_params || '[]'), headerImage: img } : img ? { image: img, caption: m.body } : { body: m.body });
+        let id;
+        if (!m.template && !img && m.author === 'lia') { const parts = splitHuman(m.body);
+          for (let i = 0; i < parts.length; i++) { if (i) await new Promise(r => setTimeout(r, 3_000 + Math.floor(Math.random() * 3_000))); id = await sendWhatsApp(wa, m.phone, { body: parts[i] }); } }
+        else id = await sendWhatsApp(wa, m.phone, m.template ? { template: m.template, params: JSON.parse(m.template_params || '[]'), headerImage: img } : img ? { image: img, caption: m.body } : { body: m.body });
         E.db.run(`UPDATE messages SET status='enviado', wa_id=? WHERE id=?`, [id, m.id]);
       } catch (e) { E.db.run(`UPDATE messages SET status='error_envio', body=body||? WHERE id=?`, ['\n[error: ' + e.message + ']', m.id]); }
     }
@@ -266,7 +279,13 @@ async function rpc(method, args, user) {
       let secret = ex && ex.url === url ? ex.secret_key || null : null;
       if (!secret) { secret = crypto.randomBytes(32).toString('hex');
         await (ex ? kpUpdateWebhook(tmp, ex.id, url, secret) : kpCreateWebhook(tmp, url, secret)).catch(e => { throw new Error('No se pudo configurar el aviso de mensajes en Kapso: ' + e.message); }); }
+      // Segundo aviso (formato Kapso) sólo para leer los audios ya transcriptos
+      const audioUrl = url + '/kapso'; const exA = hooks.find(h => h.kind !== 'meta' && h.url === audioUrl);
+      let audioSecret = exA?.secret_key || null;
+      if (!audioSecret) { audioSecret = crypto.randomBytes(32).toString('hex');
+        await (exA ? kpUpdateWebhook(tmp, exA.id, audioUrl, audioSecret) : kpCreateKapsoWebhook(tmp, audioUrl, audioSecret)).catch(e => { console.error('[kapso audio]', e.message); audioSecret = null; }); }
       const s = readSecrets(); for (const k of Object.keys(s)) if (k.startsWith('wa_')) delete s[k];
+      if (audioSecret) s.wa_audio_secret = audioSecret;
       Object.assign(s, { wa_provider: 'kapso', wa_api_key: apiKey, wa_phone_id: phoneNumberId, wa_from: '+' + String(n.display_phone_number_normalized || n.display_phone_number || '').replace(/\D/g, ''),
         wa_waba: n.business_account_id || '', wa_webhook_secret: secret, wa_number_info: kpInfo(n) });
       writeSecrets(s); applyWaSecrets(s); tplCache = { at: 0, ok: null }; E.setSetting('wa_live', true); E.setSetting('wa_test_mode', true);
@@ -289,6 +308,12 @@ async function rpc(method, args, user) {
       writeSecrets(s); applyWaSecrets(s); E.setSetting('wa_live', true); E.setSetting('wa_test_mode', true);
       return { ok: true, number: s.wa_number_info };
     }
+    if (method === 'waAudioSetup') { if (wa.provider !== 'kapso' || !waReady(wa)) throw new Error('Primero conectá Kapso.');
+      const audioUrl = (E.settings().public_url || '') + '/webhook/kapso'; const hooks = await kpWebhooks(wa); const exA = hooks.find(h => h.kind !== 'meta' && h.url === audioUrl);
+      const secret = crypto.randomBytes(32).toString('hex');
+      await (exA ? kpUpdateWebhook(wa, exA.id, audioUrl, secret) : kpCreateKapsoWebhook(wa, audioUrl, secret));
+      const s = readSecrets(); s.wa_audio_secret = secret; writeSecrets(s);
+      return { ok: true, hooks: (await kpWebhooks(wa)).map(h => ({ kind: h.kind, url: h.url, events: h.events, active: h.active })) }; }
     if (method === 'waRefresh' && wa.provider === 'kapso') {
       const s = readSecrets(); const nums = await kpPhoneNumbers(wa); if (!nums.length) return { ok: false, reason: 'Kapso no muestra el número.' };
       const n = nums.find(x => String(x.phone_number_id || x.id) === wa.phoneNumberId) || pickNumber(nums, x => x.display_phone_number_normalized || x.display_phone_number);
@@ -449,13 +474,30 @@ http.createServer(async (req, res) => {
       send(res, 200, { ok: true }); // responder rápido; se procesa después
       const body = JSON.parse(raw);
       for (const m of parseEchoes(body)) { try { E.recordEcho(m.to, m.text, m.waId); } catch (e) { console.error('[eco]', e.message); } }
+      const audioIds = wa.provider === 'kapso' && readSecrets().wa_audio_secret ? new Set(isAudioMeta(body)) : new Set();
       for (const m of parseWebhook(body)) {
+        // Audio: esperamos la transcripción de Kapso (aviso aparte). Si en 90 s no llega, sigue como antes (pide que lo escriba).
+        if (audioIds.has(m.waId)) { setTimeout(() => { (E.waTestAllowed(m.from) ? lia.handleInbound(m.from, m.text, m.profile, m.waId, null) : Promise.resolve(E.recordInbound(m.from, m.text, m.profile, m.waId))).catch(e => console.error('[audio]', e)); }, 90_000); continue; }
         let media = null; if (m.mediaId) media = await downloadMedia(wa, m.mediaId, m.mediaLink).catch(e => { console.error('[media]', e.message); return null; });
         if (!E.waTestAllowed(m.from)) { E.recordInbound(m.from, m.text, m.profile, m.waId); continue; } // modo prueba: Alba sólo le contesta a los números de prueba
         await lia.handleInbound(m.from, m.text, m.profile, m.waId, media).catch(e => console.error('[webhook]', e));
       }
       syncCalendars();
       return;
+    }
+    // Kapso: audios transcriptos (formato propio de Kapso, firmado con su secreto)
+    if (req.method === 'POST' && url.pathname === '/webhook/kapso') {
+      const raw = await read(req); const sec = readSecrets().wa_audio_secret;
+      if (!wa.enabled || wa.provider !== 'kapso' || !sec) return send(res, 200, { ignored: true });
+      if (!verifyKapso({ webhookSecret: sec }, raw, req.headers['x-webhook-signature'])) return send(res, 401, { error: 'firma inválida' });
+      send(res, 200, { ok: true });
+      let body; try { body = JSON.parse(raw); } catch { return; }
+      for (const m of parseKapsoTranscripts(body)) {
+        const text = '🎤 ' + m.text;
+        if (!E.waTestAllowed(m.from)) { E.recordInbound(m.from, text, m.profile, m.waId); continue; }
+        await lia.handleInbound(m.from, text, m.profile, m.waId, null).catch(e => console.error('[audio]', e));
+      }
+      syncCalendars(); return;
     }
     // Aviso de pago de Mercado Pago: se valida la firma (si hay secreto) y SIEMPRE se consulta el pago a la API antes de acreditar
     if (req.method === 'POST' && url.pathname === '/webhook/mercadopago') {
