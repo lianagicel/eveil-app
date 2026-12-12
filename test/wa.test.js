@@ -64,3 +64,25 @@ test('modo prueba: sólo los números cargados', () => {
   assert.ok(E.waTestAllowed('5491155550001')); assert.ok(E.waTestAllowed('+54 9 11 6666-7777')); assert.ok(!E.waTestAllowed('5491144443333'));
   E.setSetting('wa_test_mode', false); assert.ok(E.waTestAllowed('5491144443333'));
 });
+
+test('Kapso: firma, envío con formato Meta y avisos (crudo de Meta y formato Kapso)', async () => {
+  const { verifyKapso } = await import('../src/whatsapp.js');
+  const k = { provider: 'kapso', enabled: true, apiKey: 'k'.repeat(32), phoneNumberId: '1427222407149338', wabaId: '2789702864759764', webhookSecret: 'sec', templateLang: 'es_AR' };
+  assert.ok(waReady(k)); assert.ok(!waReady({ ...k, phoneNumberId: '' }));
+  const body = Buffer.from('{"entry":[]}'); const sig = crypto.createHmac('sha256', 'sec').update(body).digest('hex');
+  assert.ok(verifyKapso(k, body, sig)); assert.ok(verifyKapso(k, body, 'sha256=' + sig));
+  assert.ok(!verifyKapso(k, Buffer.from('{"entry":[1]}'), sig)); assert.ok(!verifyKapso({ ...k, webhookSecret: '' }, body, sig)); assert.ok(!verifyKapso(k, body, undefined));
+  const p = buildPayload(k, '+54 9 11 5555-0001', { template: 'eveil_recordatorio', params: ['Ana'] });
+  assert.strictEqual(p.messaging_product, 'whatsapp'); assert.strictEqual(p.to, '5491155550001'); assert.ok(!p.from);
+  // crudo de Meta
+  const meta = parseWebhook({ entry: [{ changes: [{ field: 'messages', value: { contacts: [{ wa_id: '5491155550001', profile: { name: 'Ana' } }], messages: [{ id: 'wamid.M', from: '5491155550001', type: 'text', text: { body: 'hola' } }] } }] }] });
+  assert.deepStrictEqual([meta[0].from, meta[0].text, meta[0].profile], ['5491155550001', 'hola', 'Ana']);
+  // formato Kapso: entrante y eco del celular (y en lote)
+  const kin = { message: { id: 'wamid.K', from: '5491155550001', type: 'text', text: { body: 'turno?' }, kapso: { direction: 'inbound', origin: 'cloud_api' } }, conversation: { contact_name: 'Ana', phone_number: '5491155550001' } };
+  const kecho = { message: { id: 'wamid.E', to: '5491155550001', type: 'text', text: { body: 'te respondo yo' }, kapso: { direction: 'outbound', origin: 'business_app' } }, conversation: { phone_number: '5491155550001' } };
+  assert.strictEqual(parseWebhook(kin)[0].text, 'turno?'); assert.strictEqual(parseEchoes(kin).length, 0);
+  assert.strictEqual(parseWebhook(kecho).length, 0, 'el eco nunca es mensaje de la clienta'); assert.strictEqual(parseEchoes(kecho)[0].to, '5491155550001');
+  const batch = { batch: true, data: [kin, kecho] }; assert.strictEqual(parseWebhook(batch).length, 1); assert.strictEqual(parseEchoes(batch).length, 1);
+  // lo que manda Alba por la API (origin cloud_api, saliente) no cuenta como eco del equipo
+  assert.strictEqual(parseEchoes({ message: { id: 'x', to: '1', kapso: { direction: 'outbound', origin: 'cloud_api' } } }).length, 0);
+});
