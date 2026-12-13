@@ -132,26 +132,29 @@ async function showFile(id) { const f = await call('getFile', id); if (!f) retur
 function sections() {
   const L = [];
   if (can('menu.tablero', 'menu.turnos')) L.push(['home', 'Home', '🏠', [['ultimas', 'Últimas reservas']]]);
-  if (can('menu.reportes')) L.push(['reportes', 'Reportes', '📊', [['turnos', 'Turnos'], ['caja', 'Caja'], ['ventas', 'Ventas']]]);
-  const t = []; if (can('menu.turnos', 'menu.semana')) t.push(['agenda', 'Turnos']); if (can('menu.servicios')) t.push(['servicios', 'Servicios']); if (can('menu.agendas')) t.push(['agendas', 'Agendas']);
+  if (can('menu.reportes')) L.push(['reportes', 'Reportes', '📊', [['turnos', 'Reporte de turnos'], ['caja', 'Reporte de caja'], ['ventas', 'Reporte de ventas']]]);
+  const t = []; if (can('menu.turnos', 'menu.semana')) t.push(['agenda', 'Agenda']); if (can('menu.servicios')) t.push(['servicios', 'Servicios']); if (can('menu.agendas')) t.push(['agendas', 'Agendas']);
   if (t.length) L.push(['turnos', 'Turnos', '📅', t]);
   const c = []; if (can('menu.clientes')) c.push(['clientes', 'Clientes'], ['cumple', 'Cumpleaños'], ['registrados', 'Últ. Registrados']); if (can('menu.recontacto')) c.push(['recontacto', 'Recontacto']);
   if (c.length) L.push(['clientes', 'Clientes', '👩', c]);
   const m = []; if (can('menu.caja')) m.push(['cajadiaria', 'Caja Diaria'], ['cajadetalle', 'Caja detalle']); if (can('gas.ver')) m.push(['gastos', 'Gastos']); if (can('menu.caja') && can('cob.ver')) m.push(['cobranzas', 'Cobranzas']);
   if (m.length) L.push(['mov', 'Movimientos', '💵', m]);
   if (can('insumos.usar', 'insumos.admin')) L.push(['insumos', 'Insumos', '🧴', [['stock', 'Stock de insumos']]]);
-  if (can('art.ver', 'art.crear')) L.push(['ventas', 'Ventas', '🛍', [['articulos', 'Artículos'], ['ventas', 'Ventas'], ['giftcards', 'Gift cards']]]);
+  if (can('art.ver', 'art.crear')) L.push(['ventas', 'Productos', '🛍', [['articulos', 'Artículos'], ['ventas', 'Ventas de productos'], ['giftcards', 'Gift cards']]]);
   const ad = []; if (can('adm.liquidaciones')) ad.push(['liquidaciones', 'Liquidaciones']); if (!can('adm.liquidaciones') && can('adm.mi_liquidacion') && meta.user?.pro_id) ad.push(['mia', 'Mi liquidación']);
   if (can('adm.tablero')) ad.push(['tablero', 'Tablero del mes']); if (can('adm.costos')) ad.push(['costos', 'Costo por servicio']); if (can('adm.facturacion')) ad.push(['facturacion', 'Facturación y Mercado Pago']);
   if (ad.length) L.push(['adm', 'Administración', '🧾', ad]);
   if (can('menu.whatsapp')) L.push(['wa', 'WhatsApp · ' + (ST.assistant_name || 'Alba'), '💬', [['bandeja', 'Bandeja'], ['reclamos', 'Reclamos'], ['comunicados', 'Comunicados'], ['seguimientos', 'Mensajes programados'], ['biblioteca', 'Biblioteca'], ['semaforo', 'Semáforo'], ['club', 'Éveil Club'], ...(isAdmin() ? [['experiencia', 'Experiencia de la clienta']] : [])]]);
+  // Lo que más se usa arriba; lo que se toca una vez cada tanto, al final con "·"
   const cf = [];
-  if (can('ajustes.usuarios')) cf.push(['usuarios', 'Usuarios']); if (can('ajustes.general')) cf.push(['banner', 'Banner']); if (can('ajustes.novedad')) cf.push(['novedad', 'Novedad']);
-  if (can('ajustes.terminos')) cf.push(['terminos', 'Términos y Condiciones']); if (can('ajustes.texto_final')) cf.push(['textofinal', 'Texto de reserva finalizada']); if (can('ajustes.msg_auto', 'ajustes.msg_manual')) cf.push(['mensajes', 'Mensajes']);
-  if (can('tur.ver_eliminados')) cf.push(['eliminados', 'Turnos Eliminados']); if (can('ajustes.cuentas')) cf.push(['cuentas', 'Cuentas Contables']); if (can('ajustes.estados')) cf.push(['estados', 'Estados de Asistencia']);
-  if (can('ajustes.gcal')) cf.push(['gcal', 'Google Calendar']); if (can('opc.sena')) cf.push(['senas', 'Cobro de Señas']);
-  if (isAdmin()) cf.push(['alba', 'Asistente y WhatsApp'], ['reglas', 'Reglas del estudio'], ['importar', 'Importar datos'], ['pruebas', 'Pruebas']);
-  cf.push(['perfil', 'Mi Perfil']);
+  if (isAdmin()) cf.push(['alba', 'Asistente y WhatsApp'], ['reglas', 'Reglas del estudio']);
+  if (can('opc.sena')) cf.push(['senas', 'Cobro de Señas']); if (can('ajustes.usuarios')) cf.push(['usuarios', 'Usuarios']); if (can('ajustes.msg_auto', 'ajustes.msg_manual')) cf.push(['mensajes', 'Mensajes automáticos']);
+  if (can('tur.ver_eliminados')) cf.push(['eliminados', 'Turnos eliminados']); if (can('ajustes.gcal')) cf.push(['gcal', 'Google Calendar']);
+  cf.push(['perfil', 'Mi perfil']);
+  if (can('ajustes.terminos')) cf.push(['terminos', '· Términos y condiciones']); if (can('ajustes.texto_final')) cf.push(['textofinal', '· Texto de reserva finalizada']);
+  if (can('ajustes.general')) cf.push(['banner', '· Banner']); if (can('ajustes.novedad')) cf.push(['novedad', '· Novedad']);
+  if (can('ajustes.estados')) cf.push(['estados', '· Estados de asistencia']); if (can('ajustes.cuentas')) cf.push(['cuentas', '· Cuentas contables']);
+  if (isAdmin()) cf.push(['importar', '· Importar datos'], ['pruebas', '· Pruebas']);
   L.push(['config', 'Configuración', '⚙️', cf]);
   return L;
 }
@@ -237,7 +240,7 @@ VIEWS['home.ultimas'] = async () => {
   const revs = can('menu.whatsapp') ? await call('reviewsPending') : [];
   const revCard = revs.length ? `<section class="card attn"><h3>⭐ ¿Le pedimos reseña? (${revs.length})</h3><p class="small muted">${esc(ST.assistant_name || 'Alba')} le manda el link de reseña de Google y lo del Éveil Club. Mandáselo sólo a las clientas que quieran.</p>${revs.map(r => `<div class="hrow"><span><b>${esc(r.name)}</b>${r.date ? ' · ' + fdate(r.date) : ''}${r.pro ? ' · ' + esc(r.pro) : ''}<br><span class="small">${esc(r.svc)}</span></span>
     <span class="row"><button class="mini primary" onclick="${on(async () => { await call('reviewDecide', { id: r.id, ok: true }); toast('Se lo manda en un ratito'); render(); })}">Mandar</button><button class="mini" onclick="${on(async () => { await call('reviewDecide', { id: r.id, ok: false }); render(); })}">No mandar</button></span></div>`).join('')}</section>` : '';
-  const tom = can('tur.recordatorio_wa') && !noContact() && (!ST.wa_live || !ST.wa_tpl_recordatorio || ST.wa_test_mode) ? await call('tomorrowReminders') : [];
+  const tom = can('tur.recordatorio_wa') && !noContact() && ST.reminder_enabled !== false && (!ST.wa_live || !ST.wa_tpl_recordatorio || ST.wa_test_mode) ? await call('tomorrowReminders') : [];
   const tomRow = a => `<div class="hrow"><span><b>${esc([a.first_name, a.last_name].filter(Boolean).join(' '))}</b> · ${a.time} · ${esc(a.pro_name)}<br><span class="small">${svcLine(a)}${a.email_auto ? ' · ✉️ le llega por mail también' : ''}</span></span>
     ${a.reminded_at ? '<span class="chip">✓ Enviado</span>' : `<button class="mini primary" onclick="${on(async () => { const r = await call('manualReminder', a.id); window.open(r.url, '_blank'); render(); })}">Mandar por WhatsApp</button>`}</div>`;
   const tomPend = tom.filter(a => !a.reminded_at).length;
@@ -255,7 +258,12 @@ VIEWS['home.ultimas'] = async () => {
       <span class="small muted">${state}${state && toRel != null ? ' · ' : ''}${toRel != null ? `el horario se libera en <b>${left(toRel)}</b> si no paga` : 'el horario queda guardado hasta que pague'}</span></span>
       <button class="mini" onclick="${on(() => apptSheet(a.id))}">Ver</button></div>`; };
   const waitCard = wait.length ? `<section class="card" style="border-style:dashed"><h3>⏳ Esperando seña (${wait.length})</h3><p class="small muted">Todavía no son turnos dados: el horario queda reservado mientras pagan. Si no pagan, ${esc(ST.assistant_name || 'Alba')} les escribe y después el horario se libera solo.</p>${wait.map(waitRow).join('')}</section>` : '';
-  return reclCard + tomCard + revCard + lateCard + admCard + lowCard + bankCard + waitCard + `${rec.length ? `<section class="card attn"><h3>Comprobantes de seña por verificar (${rec.length})</h3>${rec.map(a => `<div class="hrow"><span><b>${esc([a.first_name, a.last_name].filter(Boolean).join(' '))}</b> · ${fdate(a.date)} ${a.time} · ${esc(a.pro_name)}<br><span class="small">Seña ${money(a.deposit_amount)}</span></span>
+  // Números del mes arriba de todo (ticket promedio y comparación con el mes anterior)
+  const mb = can('adm.tablero') ? await call('monthBoard').catch(() => null) : null;
+  const pt = mb && mb.vs_anterior.turnos ? Math.round(mb.vs_anterior.ingresos / mb.vs_anterior.turnos) : 0;
+  const tdiff = mb && pt ? Math.round((mb.ticket - pt) / pt * 100) : null;
+  const kpiCard = mb ? `<div class="kpis k3"><div class="kpi hi"><b>${money(mb.ticket)}</b><span>Ticket promedio del mes${tdiff != null ? ` · <b class="${tdiff < 0 ? 'red' : ''}">${tdiff > 0 ? '▲' : tdiff < 0 ? '▼' : '='} ${Math.abs(tdiff)}%</b> vs mes anterior (${money(pt)})` : ''}</span></div><div class="kpi"><b>${money(mb.ingresos)}</b><span>Ingresos del mes${mb.vs_anterior.ingresos_pct != null ? ` · ${mb.vs_anterior.ingresos_pct > 0 ? '▲' : mb.vs_anterior.ingresos_pct < 0 ? '▼' : '='} ${Math.abs(mb.vs_anterior.ingresos_pct)}%` : ''}</span></div><div class="kpi"><b>${mb.turnos}</b><span>Turnos realizados${mb.ausentes ? ` · ${mb.ausentes} no vinieron` : ''}</span></div></div>` : '';
+  return kpiCard + reclCard + tomCard + revCard + lateCard + admCard + lowCard + bankCard + waitCard + `${rec.length ? `<section class="card attn"><h3>Comprobantes de seña por verificar (${rec.length})</h3>${rec.map(a => `<div class="hrow"><span><b>${esc([a.first_name, a.last_name].filter(Boolean).join(' '))}</b> · ${fdate(a.date)} ${a.time} · ${esc(a.pro_name)}<br><span class="small">Seña ${money(a.deposit_amount)}</span></span>
       <span class="row">${a.file ? `<button class="mini ghost" onclick="${on(() => showFile(a.file))}">Ver</button>` : ''}<button class="mini primary" onclick="${on(async () => { await call('acceptReceipt', { id: a.id }); toast('Seña acreditada: turno confirmado'); render(); })}">Acreditar</button>
       <button class="mini danger" onclick="${on(async () => { await call('rejectReceipt', { id: a.id, reason: 'No coincide' }); toast('Comprobante rechazado'); render(); })}">Rechazar</button></span></div>`).join('')}</section>` : ''}
     <div class="toolbar"><h2 class="grow">Últimas reservas</h2>${can('tur.editar') ? `<button class="primary" onclick="${on(() => newAppt())}">+ Nuevo turno</button>` : ''}</div>

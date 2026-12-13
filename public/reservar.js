@@ -29,7 +29,7 @@ window.Reserva = (function () {
       const cats = I.categories.filter(c => I.services.some(s => s.category === c.id));
       const n = id => R.svcs.filter(x => (I.services.find(s => s.id === x) || {}).category === id).length;
       if (!R.cat) {
-        html = frame(`${R.svcs.length ? '' : `<div class="catcard" onclick="${on(() => { R.step = 'repeat'; draw(); })}"><span class="gi">↻</span><div><b>¿Ya viniste?</b><span>Reservá lo mismo que la última vez en un toque</span></div><i>›</i></div>`}<h2>¿Qué te querés hacer?</h2><p class="small muted">Elegí una categoría. Podés sumar servicios de varias. ${I.help_link ? `<a href="${esc(I.help_link)}" target="_blank" rel="noopener">¿No sabés qué elegir? Escribinos</a>` : ''}</p><div class="cats">` + cats.map(c => { const k = n(c.id), ss = I.services.filter(s => s.category === c.id), img = (ss.find(s => s.image) || {}).image;
+        html = frame(`${R.svcs.length ? '' : `<div class="catcard" onclick="${on(() => { R.step = 'repeat'; draw(); })}"><span class="gi">↻</span><div><b>¿Ya viniste?</b><span>Reservá lo mismo que la última vez en un toque</span></div><i>›</i></div><div class="catcard" onclick="${on(() => { R.step = 'mis'; draw(); })}"><span class="gi">📋</span><div><b>Mis turnos</b><span>Ver tus turnos e historial, cambiarlos o cancelarlos</span></div><i>›</i></div>`}<h2>¿Qué te querés hacer?</h2><p class="small muted">Elegí una categoría. Podés sumar servicios de varias. ${I.help_link ? `<a href="${esc(I.help_link)}" target="_blank" rel="noopener">¿No sabés qué elegir? Escribinos</a>` : ''}</p><div class="cats">` + cats.map(c => { const k = n(c.id), ss = I.services.filter(s => s.category === c.id), img = (ss.find(s => s.image) || {}).image;
           return `<div class="catcard ${k ? 'on' : ''}" onclick="${on(() => { R.cat = c.id; draw(); })}">${img ? `<img src="${img}" alt="">` : ''}<div><b>${esc(c.name)}</b><span>${ss.length} servicio${ss.length > 1 ? 's' : ''}${k ? ` · <b>${k} elegido${k > 1 ? 's' : ''}</b>` : ''}</span></div><i>›</i></div>`; }).join('') + (G.length ? `<div class="catcard gift" onclick="${on(() => { R.step = 'gift'; draw(); })}"><span class="gi">🎁</span><div><b>Gift card</b><span>Regalá Éveil</span></div><i>›</i></div>` : '') + `</div>`
           + summary() + nextBar('Continuar', async () => { R.pros = await call('publicPros', R.svcs); R.step = 2; draw(); }, R.svcs.length > 0), 1);
       } else {
@@ -105,6 +105,8 @@ window.Reserva = (function () {
         <p><a href="#" onclick="${on(() => { R.step = 1; draw(); })}">← Reservar un turno</a></p>`);
     } else if (R.step === 'mislist') {
       html = frame(`<h2>Hola${R.mine.name ? ', ' + esc(R.mine.name) : ''}</h2>` + (R.mine.appts.map(a => `<div class="pro" onclick="${on(() => openTurno(a.token))}"><div><b>${esc(a.day)} · ${a.time} h</b><div class="small">${a.services.map(esc).join(' + ')} · ${esc(a.pro)}</div><div class="small muted">${esc(a.status_label)}</div></div></div>`).join('') || '<p>No tenés turnos próximos.</p>')
+        + ((R.mine.history || []).length ? `<h3>Tus turnos anteriores</h3>` + R.mine.history.map(h => `<div class="pro"><div><b>${esc(h.day)}</b><div class="small">${h.services.map(esc).join(' + ')} · ${esc(h.pro)}</div></div></div>`).join('')
+          + `<button class="primary wide" onclick="${on(() => { R.step = 'repeat'; draw(); })}">↻ Reservar lo mismo que la última vez</button>` : '')
         + `<p><a href="#" onclick="${on(() => { R.step = 1; draw(); })}">← Reservar un turno</a></p>`);
     } else if (R.step === 'turno') {
       const a = R.appt;
