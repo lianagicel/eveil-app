@@ -242,6 +242,10 @@ export function extend4(E) {
     for (const p of all('SELECT * FROM professionals WHERE COALESCE(is_owner,0)=0')) for (const r of all(`SELECT id FROM appointments WHERE pro_id=? AND status IN ('realizado','ausente') AND deleted_at IS NULL AND date>=? AND date<=?`, [p.id, from, to])) {
       const a = E.getAppt(r.id), c = E.commissionLine(a, p.commission_pct ?? 40).comision; t += c; byDay[a.date] = (byDay[a.date] || 0) + c; }
     return { total: t, byDay }; };
+  // Ticket promedio por turno realizado: lo que pagó cada clienta por su turno (sin propinas). Si el turno vino de la
+  // turnera anterior sin pagos cargados, cuenta el precio de lista.
+  const ticketTurno = (from, to) => { const rows = all(`SELECT * FROM appointments WHERE status='realizado' AND deleted_at IS NULL AND date>=? AND date<=?`, [from, to]);
+    if (!rows.length) return 0; const tot = rows.reduce((t, a) => { const m = E.apptMoney(a); return t + (m.paid || m.list_total); }, 0); return Math.round(tot / rows.length); };
   E.monthBoard = (ym = absDate(E.now()).slice(0, 7)) => {
     const from = ym + '-01', to = eom(ym), today = absDate(E.now()), upto = today < to ? today : to;
     const sumPay = (k, a, b) => get(`SELECT COALESCE(SUM(amount),0) n FROM payments WHERE kind IN ${k} AND day>=? AND day<=?`, [a, b]).n;
@@ -273,7 +277,7 @@ export function extend4(E) {
     return { ym, from, to, today, cerrado: today > to, ingresos, propinas, por_metodo: porMetodo, comisiones: com.total, fijos, fijos_total: fijosT, fijos_cargados: fixedList.some(f => f.amount > 0),
       variables, variables_por_rubro: Object.entries(varByCat).map(([k, n]) => ({ rubro: k, total: n })).sort((a, b) => b.total - a.total), resultado,
       equilibrio: breakeven ? { dia: breakeven, label: `Cubriste los gastos fijos el ${Number(breakeven.slice(8))} de este mes` } : { dia: null, falta: Math.max(0, fijosT - acc), agendado, alcanza: fijosT - acc <= agendado },
-      curva: curve, turnos: realizados, ausentes, ticket: realizados ? Math.round(ingresos / realizados) : 0, ocupacion: occ.ocupacion,
+      curva: curve, turnos: realizados, ausentes, ticket: ticketTurno(from, to), ticket_anterior: ticketTurno(prevYm + '-01', eom(prevYm)), ocupacion: occ.ocupacion,
       vs_anterior: { ym: prevYm, ingresos: prevI, turnos: prevN, ingresos_pct: prevI ? Math.round((ingresos - prevI) / prevI * 100) : null } };
   };
 
