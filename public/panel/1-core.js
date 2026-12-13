@@ -131,26 +131,29 @@ async function showFile(id) { const f = await call('getFile', id); if (!f) retur
 function sections() {
   const L = [];
   if (can('menu.tablero', 'menu.turnos')) L.push(['home', 'Home', '🏠', [['ultimas', 'Últimas reservas']]]);
-  if (can('menu.reportes')) L.push(['reportes', 'Reportes', '📊', [['turnos', 'Turnos'], ['caja', 'Caja'], ['ventas', 'Ventas']]]);
-  const t = []; if (can('menu.turnos', 'menu.semana')) t.push(['agenda', 'Turnos']); if (can('menu.servicios')) t.push(['servicios', 'Servicios']); if (can('menu.agendas')) t.push(['agendas', 'Agendas']);
+  if (can('menu.reportes')) L.push(['reportes', 'Reportes', '📊', [['turnos', 'Reporte de turnos'], ['caja', 'Reporte de caja'], ['ventas', 'Reporte de ventas']]]);
+  const t = []; if (can('menu.turnos', 'menu.semana')) t.push(['agenda', 'Agenda']); if (can('menu.servicios')) t.push(['servicios', 'Servicios']); if (can('menu.agendas')) t.push(['agendas', 'Agendas']);
   if (t.length) L.push(['turnos', 'Turnos', '📅', t]);
   const c = []; if (can('menu.clientes')) c.push(['clientes', 'Clientes'], ['cumple', 'Cumpleaños'], ['registrados', 'Últ. Registrados']); if (can('menu.recontacto')) c.push(['recontacto', 'Recontacto']);
   if (c.length) L.push(['clientes', 'Clientes', '👩', c]);
   const m = []; if (can('menu.caja')) m.push(['cajadiaria', 'Caja Diaria'], ['cajadetalle', 'Caja detalle']); if (can('gas.ver')) m.push(['gastos', 'Gastos']); if (can('menu.caja') && can('cob.ver')) m.push(['cobranzas', 'Cobranzas']);
   if (m.length) L.push(['mov', 'Movimientos', '💵', m]);
   if (can('insumos.usar', 'insumos.admin')) L.push(['insumos', 'Insumos', '🧴', [['stock', 'Stock de insumos']]]);
-  if (can('art.ver', 'art.crear')) L.push(['ventas', 'Ventas', '🛍', [['articulos', 'Artículos'], ['ventas', 'Ventas'], ['giftcards', 'Gift cards']]]);
+  if (can('art.ver', 'art.crear')) L.push(['ventas', 'Productos', '🛍', [['articulos', 'Artículos'], ['ventas', 'Ventas de productos'], ['giftcards', 'Gift cards']]]);
   const ad = []; if (can('adm.liquidaciones')) ad.push(['liquidaciones', 'Liquidaciones']); if (!can('adm.liquidaciones') && can('adm.mi_liquidacion') && meta.user?.pro_id) ad.push(['mia', 'Mi liquidación']);
   if (can('adm.tablero')) ad.push(['tablero', 'Tablero del mes']); if (can('adm.costos')) ad.push(['costos', 'Costo por servicio']); if (can('adm.facturacion')) ad.push(['facturacion', 'Facturación y Mercado Pago']);
   if (ad.length) L.push(['adm', 'Administración', '🧾', ad]);
   if (can('menu.whatsapp')) L.push(['wa', 'WhatsApp · ' + (ST.assistant_name || 'Alba'), '💬', [['bandeja', 'Bandeja'], ['reclamos', 'Reclamos'], ['comunicados', 'Comunicados'], ['seguimientos', 'Mensajes programados'], ['biblioteca', 'Biblioteca'], ['semaforo', 'Semáforo'], ['club', 'Éveil Club'], ...(isAdmin() ? [['experiencia', 'Experiencia de la clienta']] : [])]]);
+  // Lo que más se usa arriba; lo que se toca una vez cada tanto, al final con "·"
   const cf = [];
-  if (can('ajustes.usuarios')) cf.push(['usuarios', 'Usuarios']); if (can('ajustes.general')) cf.push(['banner', 'Banner']); if (can('ajustes.novedad')) cf.push(['novedad', 'Novedad']);
-  if (can('ajustes.terminos')) cf.push(['terminos', 'Términos y Condiciones']); if (can('ajustes.texto_final')) cf.push(['textofinal', 'Texto de reserva finalizada']); if (can('ajustes.msg_auto', 'ajustes.msg_manual')) cf.push(['mensajes', 'Mensajes']);
-  if (can('tur.ver_eliminados')) cf.push(['eliminados', 'Turnos Eliminados']); if (can('ajustes.cuentas')) cf.push(['cuentas', 'Cuentas Contables']); if (can('ajustes.estados')) cf.push(['estados', 'Estados de Asistencia']);
-  if (can('ajustes.gcal')) cf.push(['gcal', 'Google Calendar']); if (can('opc.sena')) cf.push(['senas', 'Cobro de Señas']);
-  if (isAdmin()) cf.push(['alba', 'Asistente y WhatsApp'], ['reglas', 'Reglas del estudio'], ['importar', 'Importar datos'], ['pruebas', 'Pruebas']);
-  cf.push(['perfil', 'Mi Perfil']);
+  if (isAdmin()) cf.push(['alba', 'Asistente y WhatsApp'], ['reglas', 'Reglas del estudio']);
+  if (can('opc.sena')) cf.push(['senas', 'Cobro de Señas']); if (can('ajustes.usuarios')) cf.push(['usuarios', 'Usuarios']); if (can('ajustes.msg_auto', 'ajustes.msg_manual')) cf.push(['mensajes', 'Mensajes automáticos']);
+  if (can('tur.ver_eliminados')) cf.push(['eliminados', 'Turnos eliminados']); if (can('ajustes.gcal')) cf.push(['gcal', 'Google Calendar']);
+  cf.push(['perfil', 'Mi perfil']);
+  if (can('ajustes.terminos')) cf.push(['terminos', '· Términos y condiciones']); if (can('ajustes.texto_final')) cf.push(['textofinal', '· Texto de reserva finalizada']);
+  if (can('ajustes.general')) cf.push(['banner', '· Banner']); if (can('ajustes.novedad')) cf.push(['novedad', '· Novedad']);
+  if (can('ajustes.estados')) cf.push(['estados', '· Estados de asistencia']); if (can('ajustes.cuentas')) cf.push(['cuentas', '· Cuentas contables']);
+  if (isAdmin()) cf.push(['importar', '· Importar datos'], ['pruebas', '· Pruebas']);
   L.push(['config', 'Configuración', '⚙️', cf]);
   return L;
 }
