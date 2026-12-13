@@ -793,7 +793,9 @@ export function extend(E) {
     const rows = all(`SELECT token FROM appointments WHERE client_id=? AND date>=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') ORDER BY start_min`, [c.id, absDate(E.now())]);
     for (const r of rows) if (!r.token) { /* turnos importados sin token */ }
     all(`SELECT id FROM appointments WHERE client_id=? AND token IS NULL`, [c.id]).forEach(r => run('UPDATE appointments SET token=? WHERE id=?', [rnd(), r.id]));
-    return { ok: true, name: c.first_name, appts: all(`SELECT token FROM appointments WHERE client_id=? AND date>=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') ORDER BY start_min`, [c.id, absDate(E.now())]).map(r => E.publicAppt(r.token)) };
+    // Historial: los últimos turnos a los que vino (lo que veía en la turnera anterior)
+    const history = all(`SELECT token FROM appointments WHERE client_id=? AND deleted_at IS NULL AND status='realizado' ORDER BY start_min DESC LIMIT 12`, [c.id]).map(r => E.publicAppt(r.token)).filter(Boolean).map(a => ({ day: a.day, services: a.services, pro: a.pro }));
+    return { ok: true, name: c.first_name, history, appts: all(`SELECT token FROM appointments WHERE client_id=? AND date>=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') ORDER BY start_min`, [c.id, absDate(E.now())]).map(r => E.publicAppt(r.token)) };
   };
   E.publicCancel = token => { const p = E.publicAppt(token); if (!p) return { ok: false, reason: 'NO_EXISTE' }; if (!p.can_change) return { ok: false, reason: 'FUERA_DE_PLAZO' };
     return E.cancelAppt({ id: p.id, by: 'Clienta (autogestión)', reason: 'Cancelado por la clienta' }); };
