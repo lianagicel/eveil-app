@@ -259,7 +259,7 @@ VIEWS['home.ultimas'] = async () => {
       <button class="mini" onclick="${on(() => apptSheet(a.id))}">Ver</button></div>`; };
   const waitCard = wait.length ? `<section class="card" style="border-style:dashed"><h3>⏳ Esperando seña (${wait.length})</h3><p class="small muted">Todavía no son turnos dados: el horario queda reservado mientras pagan. Si no pagan, ${esc(ST.assistant_name || 'Alba')} les escribe y después el horario se libera solo.</p>${wait.map(waitRow).join('')}</section>` : '';
   // Números del mes arriba de todo (ticket promedio y comparación con el mes anterior)
-  const mb = can('adm.tablero') ? await call('monthBoard').catch(() => null) : null;
+  const mb = isAdmin() ? await call('monthBoard').catch(() => null) : null;
   const pt = mb ? mb.ticket_anterior || 0 : 0;
   const tdiff = mb && pt ? Math.round((mb.ticket - pt) / pt * 100) : null;
   const kpiCard = mb ? `<div class="kpis k3"><div class="kpi hi"><b>${money(mb.ticket)}</b><span>Ticket promedio del mes${tdiff != null ? ` · <b class="${tdiff < 0 ? 'red' : ''}">${tdiff > 0 ? '▲' : tdiff < 0 ? '▼' : '='} ${Math.abs(tdiff)}%</b> vs mes anterior (${money(pt)})` : ''}</span></div><div class="kpi"><b>${money(mb.ingresos)}</b><span>Ingresos del mes${mb.vs_anterior.ingresos_pct != null ? ` · ${mb.vs_anterior.ingresos_pct > 0 ? '▲' : mb.vs_anterior.ingresos_pct < 0 ? '▼' : '='} ${Math.abs(mb.vs_anterior.ingresos_pct)}%` : ''}</span></div><div class="kpi"><b>${mb.turnos}</b><span>Turnos realizados${mb.ausentes ? ` · ${mb.ausentes} no vinieron` : ''}</span></div></div>` : '';
