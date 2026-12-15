@@ -56,5 +56,27 @@ test('mesas: 3 manicuras a la vez como máximo', () => {
   pros.forEach((p, i) => assert.ok(E.bookMulti({ clientId: cs[i].id, serviceIds: [sid(E, SEMI)], proId: p.id, start, force: true }).ok));
   assert.ok(!E.stationFree({ station: 'mesa', start, end: start + 60, clientId: cs[3].id }));
   assert.ok(E.stationFree({ station: 'camilla', start, end: start + 60, clientId: cs[3].id }));
-  assert.strictEqual(E.stationOf([sid(E, 'Esmaltado semipermanente en manos y pies')]), 'camilla');
+  assert.strictEqual(E.stationOf([sid(E, 'Esmaltado semipermanente en manos y pies')]), 'mesa+camilla');
+});
+
+test('combo manos y pies: 1 h mesa y después 1 h camilla; cejas como pestañas', () => {
+  const E = mk(); const d = '2026-12-01', start = toAbs(d, '15:00');
+  const cs = [1, 2, 3, 4, 5].map(n => E.createClient({ first_name: 'K' + n, last_name: 'X', phone: '11600000' + n }));
+  const R = E.proByName('Rocío'), B = E.proByName('Bianca'), L = E.proByName('Liana');
+  // dos camillas ocupadas de 16 a 17 con pies
+  assert.ok(E.bookMulti({ clientId: cs[0].id, serviceIds: [sid(E, PIES)], proId: R.id, start: start + 60, force: true }).ok);
+  assert.ok(E.bookMulti({ clientId: cs[1].id, serviceIds: [sid(E, PIES)], proId: B.id, start: start + 60, force: true }).ok);
+  const COMBO = sid(E, 'Esmaltado semipermanente en manos y pies');
+  // combo a las 15: manos 15-16 en mesa (libre), pies 16-17 sin camilla → no entra
+  assert.ok(!E.servicesFit({ serviceIds: [COMBO], start, end: start + 120, clientId: cs[2].id }));
+  // combo a las 14: manos 14-15, pies 15-16 → entra
+  assert.ok(E.servicesFit({ serviceIds: [COMBO], start: start - 60, end: start + 60, clientId: cs[2].id }));
+  // con las dos camillas ocupadas no hay perfilado ni laminado para otra clienta
+  assert.ok(!E.servicesFit({ serviceIds: [sid(E, 'Perfilado de cejas')], start: start + 60, end: start + 90, clientId: cs[3].id }));
+  // pero la clienta que está en pies sí puede sumar cejas a la vez
+  assert.ok(E.servicesFit({ serviceIds: [sid(E, 'Perfilado de cejas')], start: start + 60, end: start + 90, clientId: cs[0].id }));
+  // un combo reservado ocupa la camilla sólo en su última hora
+  assert.ok(E.bookMulti({ clientId: cs[4].id, serviceIds: [COMBO], proId: L.id, start: start - 120, force: true }).ok); // 13-15: mesa 13-14, camilla 14-15
+  assert.ok(E.stationFree({ station: 'camilla', start: start - 120, end: start - 60, clientId: cs[3].id }));
+  void B;
 });
