@@ -28,9 +28,9 @@ const sqlite = new DatabaseSync(DB_PATH);
 sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
 const wa = waConfig();
 let flushing = false;
-// Alba no contesta al segundo: espera como una persona que lee y escribe (12 a 40 s según el largo)
+// Alba no contesta al segundo: espera como una persona que lee y escribe (6 a 25 s según el largo)
 const notBefore = new Map();
-const humanDelayMs = text => Math.min(40_000, 12_000 + String(text || '').length * 60 + Math.floor(Math.random() * 6_000));
+const humanDelayMs = text => Math.min(25_000, 6_000 + String(text || '').length * 40 + Math.floor(Math.random() * 4_000));
 const E = createEngine(nodeAdapter(sqlite), { onOutbound: id => {
   try { const m = sqlite.prepare('SELECT author, template, body FROM messages WHERE id=?').get(id);
     if (m && m.author === 'lia' && !m.template) { const ms = humanDelayMs(m.body); notBefore.set(id, Date.now() + ms); setTimeout(function retry() { if (flushing) return setTimeout(retry, 2_000); flushOutbox(); }, ms + 200); return; } } catch (e) {}
@@ -142,7 +142,7 @@ setAi(env.AI_API_KEY || env.ANTHROPIC_API_KEY || SEC.ai_key || '');
 const gcalOCfg = { clientId: SEC.gcal_client_id || '', clientSecret: SEC.gcal_client_secret || '' };
 if (!SEC.gcal_state_key) { const s0 = readSecrets(); s0.gcal_state_key = crypto.randomBytes(24).toString('hex'); writeSecrets(s0); SEC.gcal_state_key = s0.gcal_state_key; }
 const gcalO = createGcalOAuth(E, { cfg: gcalOCfg, publicUrl: () => (E.settings().public_url || '').replace(/\/$/, ''), secret: SEC.gcal_state_key, log: m => console.log(m) });
-const lia = createLia(E, { getAi: () => ai, log: m => console.log('[asistente]', m), hooks: { mpLink: tok => mpLink(tok) }, debounceMs: 10_000 });
+const lia = createLia(E, { getAi: () => ai, log: m => console.log('[asistente]', m), hooks: { mpLink: tok => mpLink(tok) } });
 const gcfg = gcalConfig(); const gcal = gcfg.enabled ? createGcal(gcfg) : null;
 let gsyncing = false;
 async function syncCalendars() { if (!gcal || gsyncing) return; gsyncing = true; try { await syncPending(E, gcal); } finally { gsyncing = false; } }
