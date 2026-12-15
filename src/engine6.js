@@ -271,7 +271,13 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
   // Números de las dueñas: pueden enseñarle a Alba ("Corrección: ...") y siempre les contesta (también en modo prueba)
   E.isTrainer = phone => { const list = String(S().trainer_phones || '').split(/[,;\s]+/).map(digits).filter(Boolean); const p = digits(phone);
     return !!p && list.some(n => n === p || (n.length >= 8 && p.endsWith(n.slice(-8)))); };
-  E.waTestAllowed = phone => { const st = S(); if (!st.wa_test_mode || E.isTrainer(phone)) return true;
+  // Equipo que puede agendar por WhatsApp: "Bianca 11xxxxxxxx" por línea (o "Bianca: 11…"). Las dueñas también pueden.
+  E.staffByPhone = phone => { const p = digits(phone); if (!p) return null;
+    for (const line of String(S().staff_phones || '').split(/[\n,;]+/)) { const m = /^\s*([^\d:]+?)\s*:?\s*([\d\s+()-]{8,})\s*$/.exec(line); if (!m) continue;
+      const n = digits(m[2]); if (n === p || (n.length >= 8 && p.endsWith(n.slice(-8)))) { const name = m[1].trim(); return { name, pro: !!E.proByName(name) }; } }
+    if (E.isTrainer(phone)) return { name: 'una de las dueñas', pro: false };
+    return null; };
+  E.waTestAllowed = phone => { const st = S(); if (!st.wa_test_mode || E.isTrainer(phone) || E.staffByPhone(phone)) return true;
     const list = String(st.wa_test_numbers || '').split(/[,;\s]+/).map(digits).filter(Boolean);
     const p = digits(phone); return list.some(n => n === p || (n.length >= 8 && p.endsWith(n.slice(-8)))); };
   E.recordEcho = (phone, text, waId) => {

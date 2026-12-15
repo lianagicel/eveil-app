@@ -1,7 +1,7 @@
 // Lia — recepcionista automática de Éveil.
 // La conversación la maneja la IA (o el agente local de reglas si la IA está apagada);
 // precios, horarios, reservas y estados SIEMPRE salen de las funciones del motor.
-import { norm, money, prettySlot, prettyDate, absDate, addDays, weekday, WD, dayNum, lc, humanDur } from './engine.js';
+import { norm, money, prettySlot, prettyDate, absDate, addDays, weekday, WD, dayNum, lc, humanDur, toAbs } from './engine.js';
 // Elige una variante distinta según la conversación, para no repetir siempre la misma frase
 const pick = (arr, seed) => arr[Math.abs(seed) % arr.length];
 
@@ -447,6 +447,65 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
 // Red de seguridad: si la IA menciona un monto u horario que no salió de una herramienta, se descarta su texto.
 const PET = /(,\s*|\s+)(linda|lindx|hermosa|reina|amor|amiga|bella|divina|corazon|corazón|preciosa|mi vida|bombón|bombon|genia)(?=\s*[!.,?😊💛✨🙌]|\s*$)/gi;
 export const cleanPet = t => String(t || '').replace(PET, '').replace(/\s+([!?.,])/g, '$1');
+
+// ===================== Equipo por WhatsApp: "Agendá a ..." =====================
+// Las chicas y las dueñas escriben al WhatsApp del local y Alba carga el turno al toque, aunque sea fuera de horario.
+const STAFF_CMD = /^(agend[aá]|agendar|agenda|anot[aá]|reserv[aá]|carg[aá]|turno para|nuevo turno)(?=[\s,:.!]|$)/i;
+async function staffAgent(E, convId, call, who) {
+  const S = E.settings(); const today = absDate(E.now());
+  const pros = E.listPros().filter(p => p.active);
+  const svcs = E.listServices();
+  const system = `Sos ${S.assistant_name || 'Alba'}, la asistente interna de ${S.studio_name}. Te escribe ${who.name}, del equipo, para que agendes un turno en la turnera. Hoy es ${today} (${new Date(today + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'long' })}).
+Tu trabajo: sacar de su mensaje clienta (nombre y, si lo da, teléfono), servicio/s, día, hora y profesional, y agendar con la herramienta agendar. Si no dice profesional, es ${who.pro ? who.name : 'la que corresponda al servicio (preguntá si no está claro)'}.
+Es una decisión del equipo: se agenda AUNQUE sea fuera de horario o en un día no laboral. No discutas ni pidas confirmación por eso; como mucho mencionalo en una palabra.
+Si falta algo imprescindible (servicio, día u hora, o la clienta), preguntalo en UNA línea. Si la clienta ya existe (buscala con buscar_clienta) no pidas el teléfono.
+Cuando se agenda, respondé corto: "Turno agendado ✅" + clienta, servicio, día y hora, profesional. Nada más.
+Profesionales: ${pros.map(p => p.name).join(', ')}.
+Servicios (id · categoría · nombre · minutos):
+${svcs.map(x => `${x.id} · ${x.category} · ${x.name} · ${x.duration}`).join('\n')}`;
+  const tools = [
+    { name: 'buscar_clienta', description: 'Busca clientas por nombre, apellido o teléfono.', input_schema: { type: 'object', properties: { texto: { type: 'string' } }, required: ['texto'] } },
+    { name: 'agendar', description: 'Agenda el turno en la turnera (se permite fuera de horario).', input_schema: { type: 'object', properties: {
+      clienta_id: { type: 'number', description: 'id de buscar_clienta, si existe' }, nombre: { type: 'string' }, apellido: { type: 'string' }, telefono: { type: 'string', description: 'si es clienta nueva' },
+      servicios: { type: 'array', items: { type: 'number' }, description: 'ids de servicios' }, fecha: { type: 'string', description: 'YYYY-MM-DD' }, hora: { type: 'string', description: 'HH:MM' },
+      profesional: { type: 'string' }, nota: { type: 'string' } }, required: ['servicios', 'fecha', 'hora'] } },
+  ];
+  const msgs = [];
+  for (const m of E.messages(convId).filter(m => m.created_at >= E.now() - 30)) {
+    const role = m.direction === 'in' ? 'user' : 'assistant';
+    if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += '\n' + m.body; else msgs.push({ role, content: m.body });
+  }
+  while (msgs.length && msgs[0].role !== 'user') msgs.shift();
+  for (let i = 0; i < 5; i++) {
+    const res = await call({ system, messages: msgs, tools });
+    msgs.push({ role: 'assistant', content: res.content });
+    const uses = res.content.filter(b => b.type === 'tool_use');
+    if (!uses.length) return res.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+    const results = [];
+    for (const u of uses) { const a = u.input || {}; let out;
+      try {
+        if (u.name === 'buscar_clienta') out = E.searchClients(a.texto || '', 6).map(c => ({ id: c.id, nombre: [c.first_name, c.last_name].filter(Boolean).join(' '), telefono: c.phone }));
+        else if (u.name === 'agendar') {
+          let c = a.clienta_id ? E.getClient(a.clienta_id) : null;
+          if (!c && a.telefono) c = E.upsertClientByPhone(a.telefono, { first_name: a.nombre || null, last_name: a.apellido || null });
+          if (!c && a.nombre) { const f = E.searchClients([a.nombre, a.apellido].filter(Boolean).join(' '), 3); if (f.length === 1) c = f[0]; else out = f.length ? { error: 'Hay varias clientas con ese nombre: preguntá cuál', opciones: f.map(x => ({ id: x.id, nombre: [x.first_name, x.last_name].filter(Boolean).join(' '), telefono: x.phone })) } : { error: 'Clienta nueva: pedí el teléfono' }; }
+          if (!out) {
+            const pro = E.proByName(a.profesional || (who.pro ? who.name : '')) || (E.prosFor(a.servicios || []).length === 1 ? E.prosFor(a.servicios)[0] : null);
+            if (!pro) out = { error: 'Falta la profesional: preguntá con quién' };
+            else { const start = toAbs(a.fecha, a.hora);
+              const r = E.bookMulti({ clientId: c.id, serviceIds: a.servicios, proId: pro.id, start, notes: a.nota || '', by: `staff:${who.name} (WhatsApp)`, source: 'recepcion', force: true });
+              out = r.ok ? { ok: true, turno: { clienta: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.phone, servicios: r.appointment.service_name, dia: r.appointment.date, hora: r.appointment.time, profesional: pro.name, estado: r.appointment.status } }
+                : { error: r.reason === 'SLOT_TAKEN' ? `${pro.name} ya tiene un turno que se pisa con ese horario` : r.reason === 'PRO_CANT' ? `${pro.name} no hace ese servicio` : r.reason } ; }
+          }
+        }
+      } catch (e) { out = { error: e.message }; }
+      results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out) });
+    }
+    msgs.push({ role: 'user', content: results });
+  }
+  return 'No pude terminar de agendarlo, cargalo desde la turnera 🙏';
+}
+
 export function invented(text, facts) {
   for (const m of text.matchAll(/\$\s?([\d.]+)/g)) if (!facts.has(m[1].replace(/\./g, ''))) return true;
   for (const m of text.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) if (!facts.has(m[1]) && !facts.has(m[1] + m[2])) return true;
@@ -469,6 +528,20 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         if (/^(ver )?reglas$|^correcciones$/i.test(t)) { const L = list(); return reply(L.length ? 'Correcciones que tengo:\n' + L.map((x, i) => `${i + 1}. ${x}`).join('\n') : 'Todavía no tengo correcciones. Mandame "Corrección: ..." y la anoto.'); }
         if ((m = /^borrar regla\s+(\d+)$/i.exec(t))) { const L = list(); const i = Number(m[1]) - 1; if (!L[i]) return reply('No encontré esa regla. Escribí "reglas" para ver la lista.');
           const [x] = L.splice(i, 1); E.setSetting('team_rules', L.join('\n')); return reply(`Listo, saqué: "${x}"`); }
+      }
+      // Equipo: "Agendá a Sofi kapping mañana 20:30" → Alba lo carga y responde "Turno agendado ✅" (también fuera de horario)
+      const who = E.staffByPhone && E.staffByPhone(phone);
+      if (who && text) { const conv0 = E.convForClient(E.upsertClientByPhone(phone, {}).id);
+        if (STAFF_CMD.test(String(text).trim()) || (E.getConv(conv0.id).state.staffUntil || 0) > E.now()) {
+          const r0 = E.recordInbound(phone, String(text), profile, waId); if (r0.duplicate) return { duplicate: true };
+          const setUntil = v => E.saveState(r0.conv.id, { ...E.getConv(r0.conv.id).state, staffUntil: v });
+          setUntil(E.now() + 15);
+          const ai = AI(); let body;
+          if (!ai || !E.settings().ai_enabled) body = 'Para agendar por acá necesito la IA activada. Cargalo desde la turnera 🙏';
+          else { try { body = await staffAgent(E, r0.conv.id, ai, who); } catch (e) { log('Equipo: ' + e.message); body = 'Se me trabó, cargalo desde la turnera 🙏'; } }
+          if (/agendado/i.test(body)) setUntil(0);
+          E.sendToConv(r0.conv.id, { text: body, author: 'auto' }); return { reply: body, engine: 'equipo' };
+        }
       }
       const isAudio = /^\[(audio|voice)\]$/.test(String(text || '').trim());
       const r = E.recordInbound(phone, isAudio ? '🎤 Audio' : media ? `📷 ${media.mime && /pdf/.test(media.mime) ? 'Archivo' : 'Foto'}${text ? ': ' + text : ''}` : text, profile, waId);
