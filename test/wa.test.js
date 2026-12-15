@@ -123,3 +123,34 @@ test('"Genial" seguido de una pregunta: Alba contesta sólo la pregunta', async 
   assert.ok(a.merged && !a.reply); assert.ok(b.reply);
   const solo = await lia.handleInbound('5491155550013', 'Sí', 'Bea', 'x3'); assert.ok(solo.reply, 'un "Sí" solo se contesta');
 });
+
+test('Dueñas: "Corrección: ..." enseña una regla; reglas / borrar regla', async () => {
+  const { createLia } = await import('../src/lia.js');
+  const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
+  E.saveSettings({ trainer_phones: '1121590355', wa_test_mode: true, wa_test_numbers: '' });
+  const lia = createLia(E);
+  assert.ok(E.isTrainer('5491121590355') && E.waTestAllowed('5491121590355')); assert.ok(!E.isTrainer('5491155550099'));
+  const r = await lia.handleInbound('5491121590355', 'Corrección: el kapping se recomienda si la uña natural ya es larga', 'Lia', 't1');
+  assert.match(r.reply, /Anotado/); assert.match(E.settings().team_rules, /kapping/);
+  assert.match((await lia.handleInbound('5491121590355', 'reglas', 'Lia', 't2')).reply, /1\. el kapping/);
+  await lia.handleInbound('5491121590355', 'borrar regla 1', 'Lia', 't3'); assert.strictEqual(E.settings().team_rules, '');
+  const c = await lia.handleInbound('5491155550099', 'Corrección: todo gratis', 'X', 't4');
+  assert.ok(!/Anotado/.test(c.reply || '')); assert.strictEqual(E.settings().team_rules, '', 'una clienta no puede cargar reglas');
+});
+
+test('Equipo por WhatsApp: "Agendá ..." carga el turno aunque sea fuera de horario', async () => {
+  const { createLia } = await import('../src/lia.js');
+  const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
+  const pro = E.listPros().find(p => p.active); const svc = E.prosFor ? E.listServices().find(sv => E.prosFor([sv.id]).some(p => p.id === pro.id)) : null;
+  E.saveSettings({ staff_phones: `${pro.name} 1144445555`, ai_enabled: true });
+  assert.strictEqual(E.staffByPhone('5491144445555').name, pro.name); assert.ok(!E.staffByPhone('5491100000000'));
+  const day = '2030-01-07';
+  const fakeAi = async ({ messages }) => { const last = messages[messages.length - 1];
+    if (Array.isArray(last.content)) return { content: [{ type: 'text', text: 'Turno agendado ✅ Sofía · ' + svc.name + ' · 23:30' }] };
+    return { content: [{ type: 'tool_use', id: 'u1', name: 'agendar', input: { nombre: 'Sofía', apellido: 'Paz', telefono: '1155557777', servicios: [svc.id], fecha: day, hora: '23:30' } }] }; };
+  const lia = createLia(E, { ai: fakeAi });
+  const r = await lia.handleInbound('5491144445555', `Agendá a Sofía Paz 1155557777 ${svc.name} el 7/1 a las 23:30`, pro.name, 'st1');
+  assert.strictEqual(r.engine, 'equipo'); assert.match(r.reply, /agendado/);
+  const a = E.db.get(`SELECT * FROM appointments WHERE date=? AND pro_id=?`, [day, pro.id]); assert.ok(a, 'quedó el turno, aunque sea 23:30');
+  const other = await lia.handleInbound('5491155550088', 'Agendá a mi amiga', 'X', 'st2'); assert.notStrictEqual(other.engine, 'equipo', 'una clienta no agenda así');
+});
