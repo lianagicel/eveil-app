@@ -974,7 +974,8 @@ async function waBox(st) {
   if (w.fromEnv) return `<section class="card"><h3>WhatsApp</h3><p>🟢 Conectado con credenciales del servidor.</p>`;
   const connect = on(async () => { const k = v('wa_key'); if (!k) return toast('Pegá la API key', true); $('#wa_msg').textContent = 'Conectando…';
     try { const r = await API.call('waConnect', { apiKey: k }); toast('WhatsApp conectado en modo prueba'); await loadBase(); render(); } catch (e) { $('#wa_msg').textContent = e.message; } });
-  const saveTest = on(async () => { await call('saveSettings', { wa_test_mode: $('#wa_tm').checked, wa_test_numbers: v('wa_tn'), wa_echo_pause_min: Number(v('wa_ep')) || 0 }); toast('Guardado'); render(); });
+  const stt = await API.call('settings').catch(() => ({}));
+  const saveTest = on(async () => { await call('saveSettings', { wa_test_mode: $('#wa_tm').checked, wa_test_numbers: v('wa_tn'), wa_echo_pause_min: Number(v('wa_ep')) || 0, trainer_phones: v('wa_tr'), team_rules: v('wa_rules') }); toast('Guardado'); render(); });
   const off = on(() => confirmBox('¿Desconectar WhatsApp? Alba deja de responder y no salen recordatorios. El número sigue andando normal en el celular.', 'Desconectar', async () => { await API.call('waDisconnect'); await loadBase(); render(); }));
   if (!w.connected || w.provider !== 'kapso') return `<section class="card"><h3>WhatsApp</h3><p>${w.connected ? '🟡 <b>Conectado con YCloud (ya no funciona).</b> Pegá la clave de Kapso para pasarlo.' : '⚪ <b>Sin conectar.</b>'} El número sigue en el celular del local como siempre. Cuando lo conectes con Kapso, Alba va a poder responder y mandar recordatorios desde el mismo número, y las chicas siguen viendo todo en el celular.</p>
     <label>API key de Kapso (Kapso → Settings → API keys)<input id="wa_key" type="password" autocomplete="off" placeholder="Pegala acá"></label>
@@ -986,6 +987,8 @@ async function waBox(st) {
     <label class="inline"><input id="wa_tm" type="checkbox" ${w.test_mode ? 'checked' : ''}> Modo prueba</label>
     <label>Números de prueba (separados por coma, con código de área. Ej: 1155551234)<input id="wa_tn" value="${esc(w.test_numbers || '')}"></label>
     <label>Cuando una de las chicas responde desde el celular, Alba se calla con esa clienta durante (minutos)<input id="wa_ep" type="number" value="${w.echo_pause_min ?? 360}"></label>
+    <label>Números de las dueñas (separados por coma). Desde estos números pueden escribirle a Alba <b>"Corrección: …"</b> y la anota; <b>"reglas"</b> las lista y <b>"borrar regla 2"</b> saca una<input id="wa_tr" value="${esc(stt.trainer_phones || '')}" placeholder="Ej: 1121590355, 11XXXXXXXX"></label>
+    <label>Correcciones del equipo (una por línea; Alba las sigue antes que cualquier otra regla)<textarea id="wa_rules" rows="5">${esc(stt.team_rules || '')}</textarea></label>
     <div class="row"><button class="primary" onclick="${saveTest}">Guardar</button><button class="ghost" onclick="${off}">Desconectar</button></div>
     <p class="small muted">Aviso de mensajes: <code>${esc(w.webhook || '')}</code> (se configuró solo en Kapso).</p>`;
 }
