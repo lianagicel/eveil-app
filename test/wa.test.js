@@ -114,3 +114,12 @@ test('Mensajes seguidos: Alba contesta cada uno, de a uno y en orden', async () 
   const ms = E.db.all(`SELECT direction FROM messages WHERE conversation_id=? ORDER BY id`, [conv]).map(m => m.direction).join(',');
   assert.strictEqual(E.db.get(`SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND direction='out' AND author='lia'`, [conv]).n, 3, ms);
 });
+
+test('"Genial" seguido de una pregunta: Alba contesta sólo la pregunta', async () => {
+  const { createLia } = await import('../src/lia.js');
+  const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
+  const lia = createLia(E, { ackWaitMs: 60 });
+  const [a, b] = await Promise.all([lia.handleInbound('5491155550012', 'Genial', 'Ana', 'x1'), new Promise(r => setTimeout(r, 10)).then(() => lia.handleInbound('5491155550012', 'mañana tienen turno?', 'Ana', 'x2'))]);
+  assert.ok(a.merged && !a.reply); assert.ok(b.reply);
+  const solo = await lia.handleInbound('5491155550013', 'Sí', 'Bea', 'x3'); assert.ok(solo.reply, 'un "Sí" solo se contesta');
+});
