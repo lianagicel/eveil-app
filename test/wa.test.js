@@ -104,15 +104,13 @@ test('Kapso: audio transcripto se lee como texto', async () => {
   assert.deepStrictEqual(isAudioMeta({ entry: [{ changes: [{ value: { messages: [{ id: 'w1', type: 'audio' }, { id: 'w2', type: 'text' }] } }] }] }), ['w1']);
 });
 
-test('Mensajes seguidos: Alba contesta una sola vez a todo junto', async () => {
+test('Mensajes seguidos: Alba contesta cada uno, de a uno y en orden', async () => {
   const { createLia } = await import('../src/lia.js');
   const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
-  const lia = createLia(E, { debounceMs: 60 });
-  const [a, b, c] = await Promise.all([lia.handleInbound('5491155550011', 'Genial', 'Ana', 'w1'),
-    new Promise(r => setTimeout(r, 10)).then(() => lia.handleInbound('5491155550011', 'Siii', 'Ana', 'w2')),
-    new Promise(r => setTimeout(r, 20)).then(() => lia.handleInbound('5491155550011', 'mañana tienen turno para kapping?', 'Ana', 'w3'))]);
-  assert.ok(a.merged && b.merged, 'los dos primeros se juntan con el último');
-  assert.ok(c.reply, 'el último contesta');
+  const lia = createLia(E);
+  const rs = await Promise.all([lia.handleInbound('5491155550011', 'Hola', 'Ana', 'w1'), lia.handleInbound('5491155550011', 'quería turno', 'Ana', 'w2'), lia.handleInbound('5491155550011', 'para kapping', 'Ana', 'w3')]);
+  assert.ok(rs.every(r => r.reply), 'cada mensaje tiene su respuesta');
   const conv = E.db.get(`SELECT conversation_id id FROM messages WHERE wa_id='w3'`).id;
-  assert.strictEqual(E.db.get(`SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND direction='out' AND author='lia'`, [conv]).n, 1);
+  const ms = E.db.all(`SELECT direction FROM messages WHERE conversation_id=? ORDER BY id`, [conv]).map(m => m.direction).join(',');
+  assert.strictEqual(E.db.get(`SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND direction='out' AND author='lia'`, [conv]).n, 3, ms);
 });
