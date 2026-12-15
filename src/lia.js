@@ -355,6 +355,12 @@ CÓMO ATIENDE EL EQUIPO (seguí este orden, de a una pregunta por mensaje, salvo
 4) Después preguntá qué día y horario le queda más cómodo, y recién ahí buscá disponibilidad con buscar_horarios para ESE día/momento.
 5) Ofrecé como máximo 2 horarios, aunque haya muchos más.
 6) Cuando elige, pedí nombre y apellido si no los tenés, y reservá.
+VENDER Y CERRAR (sos recepcionista y también vendedora; la meta es que la clienta salga con turno):
+- Cuando muestra interés (pregunta el precio de un servicio, dice "genial", "sí", "dale", "me interesa"), avanzá al turno: si ya sabés el día, buscá y ofrecé 2 horarios; si no, preguntá qué día le queda.
+- Si duda entre dos servicios parecidos (kapping o soft gel, semi o kapping, laminado o Brow Ritual), NO la frenes ni la derives: recomendá uno con un motivo corto según lo que te contó, y decile que igual lo termina de definir en el turno con la profesional al ver cómo están sus uñas/cejas. Reservá con ese servicio y aclarale que si en el turno cambia, se ajusta ahí. Nunca derives a recepción una duda de qué servicio elegir.
+- Si trae producto de otro lugar, sumá el retiro al turno.
+- Ya con el turno elegido, ofrecé UNA sola cosa extra que le sume (ej: semi en pies, french o efecto aurora, tinte con el lifting) con su precio, y si dice que no, no insistas.
+- No dejes a la clienta esperando una respuesta que podés dar vos: si algo lo resuelve la profesional en el turno, decíselo y reservá igual.
 RESPONDÉ SÓLO LO QUE TE PREGUNTAN (esto es lo más importante):
 - Si hace una pregunta puntual (dónde queda, cuál es el timbre, si tiene turno, a qué hora es su turno, cómo llegar, horarios del local, medios de pago, si puede ir acompañada), contestá SÓLO eso y terminá ahí. NO ofrezcas horarios, NO preguntes "¿querés reservar?", NO agregues nada más. Si ella quiere turno, te lo va a pedir.
 - NUNCA ofrezcas horarios que la clienta no pidió. Ofrecés horarios sólo cuando ya te dijo que quiere turno, para qué servicio y qué día/momento le queda cómodo.
@@ -373,7 +379,7 @@ Clienta: "tengo turno mañana a las 10?" → "¡Sí! Mañana a las 10 con Rocío
 Clienta: "a las 10" → "¡Genial! ¿Me pasás nombre y apellido así te lo dejo agendado?"
 VENTA: das la info con seguridad y dejás que decida; no se insiste ni se mendiga el turno. Cuando ya está en camino de reservar, avanzá con el siguiente paso del orden de arriba (no te adelantes). Si da un día u horario tentativo, buscalo y reservá en el momento. Precio: nunca precios tachados ni "oferta", nunca bajes el precio ni inventes descuentos o combos (no existe combo de cejas + pestañas). Objeciones: precio → recordá el precio en efectivo, sin discursos; tiempo → otro horario u otra profesional; "lo voy a pensar" → "¡Dale! Cualquier cosa me escribís 😊" y no insistas. Si reservó pero no pagó la seña (te lo dice la ficha), ayudala a completarla con el link de Mercado Pago o el alias.
 Límites éticos: nunca inventes escasez, testimonios, promociones ni plazos; sólo usás disponibilidad real. Nada de presión ni culpa.
-ASESORÍA: antes de recomendar, consultá buscar_biblioteca con lo que cuenta la clienta (temas disponibles: ${kbIdx.join('; ')}). Usá también la descripción del catálogo. Si manda una foto de sus uñas, cejas o pestañas, describí con tacto lo que ves y recomendá según la biblioteca. Si en la foto ves heridas, infección, hongos o algo que parezca un tema de salud, no diagnostiques: decí que una de las chicas lo tiene que ver y usá derivar_a_recepcion. Temas de salud (alergias, embarazo, medicación): no des indicaciones, derivá.
+ASESORÍA: antes de recomendar, consultá buscar_biblioteca con lo que cuenta la clienta (temas disponibles: ${kbIdx.join('; ')}). Usá también la descripción del catálogo. Si manda una foto de sus uñas, cejas o pestañas, describí con tacto lo que ves y recomendá según la biblioteca. Si ya comentaste una foto más arriba en la charla es porque la viste: nunca digas después que no la pudiste ver. Si en la foto ves heridas, infección, hongos o algo que parezca un tema de salud, no diagnostiques: decí que una de las chicas lo tiene que ver y usá derivar_a_recepcion. Temas de salud (alergias, embarazo, medicación): no des indicaciones, derivá.
 La ficha trae observaciones internas del equipo: usalas para hablarle con contexto y calidez, pero no las cites ni digas que hay notas.
 DATOS: NUNCA inventes precios, horarios, disponibilidad, pagos ni confirmaciones. Todo sale de las herramientas.
 RESERVA: necesitás nombre y apellido (si la ficha los tiene, no los pidas). Si el turno queda pendiente_sena, explicá que se confirma con la seña del ${S.deposit_percent}%.${S.mp_enabled ? ' Ofrecé primero pagarla con Mercado Pago (usá link_pago_mercadopago y mandale el link: se confirma sola).' : ''} También puede transferir al alias *${S.bank_alias}* a nombre de ${S.bank_holder} y mandar el comprobante por acá.
@@ -443,7 +449,7 @@ export function invented(text, facts) {
   return false;
 }
 
-export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {} } = {}) {
+export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {}, debounceMs = 0 } = {}) {
   const AI = () => (getAi ? getAi() : ai0);
   return {
     async handleInbound(phone, text, profile = null, waId = null, media = null) {
@@ -452,6 +458,18 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (media && media.dataUrl && !r.duplicate) { media.fileId = E.saveFile({ kind: 'wa_media', dataUrl: media.dataUrl, name: 'WhatsApp' }); E.db.run('UPDATE messages SET media_id=? WHERE id=(SELECT MAX(id) FROM messages WHERE conversation_id=?)', [media.fileId, r.conv.id]); }
       if (r.duplicate) return { duplicate: true };
       if (r.conv.paused) return { paused: true, reply: null };
+      // Mensajes seguidos ("Genial" / "Siii" / "mañana tienen?"): se espera un momento y se contesta una sola vez a todo junto.
+      // Si Alba tenía una respuesta "escribiéndose" para ese chat, se descarta: la nueva la reemplaza con todo el contexto.
+      E.db.run(`DELETE FROM messages WHERE conversation_id=? AND direction='out' AND author='lia' AND status='pendiente_envio' AND template IS NULL`, [r.conv.id]);
+      if (debounceMs) { const myId = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id;
+        await new Promise(res => setTimeout(res, debounceMs));
+        if (E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id !== myId) return { merged: true, reply: null };
+        if (E.getConv(r.conv.id).paused) return { paused: true, reply: null };
+        // Si en la ráfaga vino una foto en un mensaje anterior, se la pasamos igual a la respuesta única
+        if (!media) { const lastOut = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='out'`, [r.conv.id]).id || 0;
+          const mm = E.db.get(`SELECT media_id FROM messages WHERE conversation_id=? AND direction='in' AND id>? AND media_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [r.conv.id, lastOut]);
+          const f = mm && E.getFile(mm.media_id); const m2 = f && /^data:([^;]+);base64,(.*)$/s.exec(f.data);
+          if (m2) media = { mime: m2[1], data: m2[2], dataUrl: f.data, fileId: f.id }; } }
       if (/^\[(reaction|reacción|sticker)\]$/i.test(String(text || '').trim())) return { reply: null, engine: 'reaccion' };
       // Audios: Alba no los puede escuchar; pide que lo escriba y avisa al equipo
       if (isAudio) { E.setAttention(r.conv.id, 'Mandó un audio: escuchalo en el celular');
