@@ -103,3 +103,16 @@ test('Kapso: audio transcripto se lee como texto', async () => {
   assert.strictEqual(parseKapsoTranscripts({ message: { id: 'x', type: 'text', text: { body: 'hola' }, kapso: { direction: 'inbound' } } }).length, 0, 'los textos los maneja el otro aviso');
   assert.deepStrictEqual(isAudioMeta({ entry: [{ changes: [{ value: { messages: [{ id: 'w1', type: 'audio' }, { id: 'w2', type: 'text' }] } }] }] }), ['w1']);
 });
+
+test('Mensajes seguidos: Alba contesta una sola vez a todo junto', async () => {
+  const { createLia } = await import('../src/lia.js');
+  const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
+  const lia = createLia(E, { debounceMs: 60 });
+  const [a, b, c] = await Promise.all([lia.handleInbound('5491155550011', 'Genial', 'Ana', 'w1'),
+    new Promise(r => setTimeout(r, 10)).then(() => lia.handleInbound('5491155550011', 'Siii', 'Ana', 'w2')),
+    new Promise(r => setTimeout(r, 20)).then(() => lia.handleInbound('5491155550011', 'mañana tienen turno para kapping?', 'Ana', 'w3'))]);
+  assert.ok(a.merged && b.merged, 'los dos primeros se juntan con el último');
+  assert.ok(c.reply, 'el último contesta');
+  const conv = E.db.get(`SELECT conversation_id id FROM messages WHERE wa_id='w3'`).id;
+  assert.strictEqual(E.db.get(`SELECT COUNT(*) n FROM messages WHERE conversation_id=? AND direction='out' AND author='lia'`, [conv]).n, 1);
+});
