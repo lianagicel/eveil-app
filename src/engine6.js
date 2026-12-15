@@ -289,7 +289,8 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
       || (body.length > 60 && !!get(`SELECT 1 FROM messages WHERE author IN ('equipo (celular)','automático (celular)') AND body=? AND conversation_id<>? LIMIT 1`, [body, conv.id]));
     run('INSERT INTO messages(conversation_id, direction, author, body, status, wa_id, created_at) VALUES(?,?,?,?,?,?,?)', [conv.id, 'out', auto ? 'automático (celular)' : 'equipo (celular)', text, 'enviado', waId || null, now]);
     if (auto) return { ok: true, conv: conv.id, auto: true };
-    const pause = Number(S().wa_echo_pause_min) || 0;
+    // Con el equipo y las dueñas Alba nunca se calla (le escriben para probarla, corregirla o agendar)
+    const pause = E.staffByPhone(phone) ? 0 : Number(S().wa_echo_pause_min) || 0;
     run('UPDATE conversations SET last_staff_echo=?, updated_at=? WHERE id=?', [now, now, conv.id]);
     if (pause > 0) {
       const c = E.getConv(conv.id);

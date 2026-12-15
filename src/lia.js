@@ -568,6 +568,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       const r = E.recordInbound(phone, isAudio ? '🎤 Audio' : media ? `📷 ${media.mime && /pdf/.test(media.mime) ? 'Archivo' : 'Foto'}${text ? ': ' + text : ''}` : text, profile, waId);
       if (media && media.dataUrl && !r.duplicate) { media.fileId = E.saveFile({ kind: 'wa_media', dataUrl: media.dataUrl, name: 'WhatsApp' }); E.db.run('UPDATE messages SET media_id=? WHERE id=(SELECT MAX(id) FROM messages WHERE conversation_id=?)', [media.fileId, r.conv.id]); }
       if (r.duplicate) return { duplicate: true };
+      if (r.conv.paused && E.staffByPhone && E.staffByPhone(phone)) { E.resumeConv(r.conv.id); r.conv.paused = 0; } // al equipo siempre le contesta
       if (r.conv.paused) return { paused: true, reply: null };
       // Cada mensaje tiene su respuesta, de a uno y en orden: si la clienta manda varios seguidos, Alba contesta el
       // primero y recién después arma la del siguiente, viendo lo que ya contestó (así no se repite ni se contradice).
