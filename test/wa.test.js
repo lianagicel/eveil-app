@@ -154,3 +154,29 @@ test('Equipo por WhatsApp: "Agendá ..." carga el turno aunque sea fuera de hora
   const a = E.db.get(`SELECT * FROM appointments WHERE date=? AND pro_id=?`, [day, pro.id]); assert.ok(a, 'quedó el turno, aunque sea 23:30');
   const other = await lia.handleInbound('5491155550088', 'Agendá a mi amiga', 'X', 'st2'); assert.notStrictEqual(other.engine, 'equipo', 'una clienta no agenda así');
 });
+
+test('Al equipo Alba siempre le contesta, aunque el chat esté pausado o le hayan escrito desde el celular', async () => {
+  const { createLia } = await import('../src/lia.js');
+  const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
+  E.saveSettings({ staff_phones: 'Mariano 1167198066', wa_echo_pause_min: 360 });
+  const lia = createLia(E);
+  E.recordEcho('5491167198066', 'te escribo desde el celu', 'e1');
+  const c = E.convForClient(E.upsertClientByPhone('5491167198066', {}).id); assert.ok(!E.getConv(c.id).paused, 'el eco no pausa al equipo');
+  E.handoff(c.id, 'prueba'); assert.ok(E.getConv(c.id).paused);
+  const r = await lia.handleInbound('5491167198066', 'Hola Alba, quería turno para uñas', 'Mariano', 'e2');
+  assert.ok(r.reply, 'le contesta igual');
+});
+
+test('Horario puntual: "con X a las 16" busca ese horario exacto', async () => {
+  const { createLia } = await import('../src/lia.js');
+  const E = createEngine(nodeAdapter(new DatabaseSync(':memory:')), {}).init(); seed(E, { demo: false });
+  const svc = E.listServices()[0]; const all = E.findSlots({ serviceId: svc.id, fromDate: '2030-01-07', days: 7 }).slots;
+  const target = all[all.length - 1]; // un horario que nunca sale entre las 2 primeras sugerencias
+  let toolOut = null;
+  const fakeAi = async ({ messages }) => { const last = messages[messages.length - 1];
+    if (Array.isArray(last.content)) { toolOut = JSON.parse(last.content[0].content); return { content: [{ type: 'text', text: 'ok' }] }; }
+    return { content: [{ type: 'tool_use', id: 'h1', name: 'buscar_horarios', input: { servicio_id: svc.id, profesional: target.proName, fecha: target.date, hora: target.time } }] }; };
+  E.saveSettings({ ai_enabled: true });
+  await createLia(E, { ai: fakeAi }).handleInbound('5491155550077', `quiero con ${target.proName} a las ${target.time}`, 'Ana', 'h1');
+  assert.match(toolOut.hora_pedida, /LIBRE/); assert.strictEqual(toolOut.opciones.length, 1);
+});
