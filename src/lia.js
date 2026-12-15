@@ -88,10 +88,19 @@ export function makeTools(E, convId) {
       const list = texto ? [matchService(E, texto)].filter(Boolean) : E.listServices();
       return list.map(s => ({ servicio_id: s.id, nombre: s.name, categoria: s.category, descripcion: s.description || '', precio: s.price, precio_efectivo: Math.round(s.price * (100 - S.cash_discount) / 100), duracion_min: s.duration }));
     },
-    horarios({ servicio_id, profesional = null, fecha = null, desde = null, momento = null }) {
+    horarios({ servicio_id, profesional = null, fecha = null, desde = null, momento = null, hora = null }) {
       const svc = E.getService(servicio_id); if (!svc) return { error: 'Servicio inexistente' };
       const pro = profesional ? E.proByName(profesional) : null;
       if (profesional && !pro) return { error: 'No existe esa profesional' };
+      // Pidió un horario puntual ("con Rocío a las 16"): se fija ese horario exacto en la agenda real
+      if (hora && fecha) { const h = String(hora).replace(/\s*(hs?|horas?)$/i, '').trim(); const hh = /^(\d{1,2})(?::(\d{2}))?$/.exec(h);
+        if (hh) { const want = toAbs(fecha, `${hh[1].padStart(2, '0')}:${hh[2] || '00'}`);
+          const all = E.findSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, date: fecha }).slots;
+          const exact = all.filter(x => x.start === want);
+          const near = all.filter(x => x.start !== want).sort((a, b) => Math.abs(a.start - want) - Math.abs(b.start - want)).slice(0, 2).sort((a, b) => a.start - b.start);
+          const offered = exact.length ? [exact[0]] : near;
+          setState({ serviceId: svc.id, proId: pro?.id || null, offered, thinking: false }); if (offered.length) E.markIntent(convId);
+          return { servicio: svc.name, hora_pedida: exact.length ? 'LIBRE: ofrecé/reservá la opción 1' : 'OCUPADA o fuera de horario: ofrecé las más cercanas', opciones: offered.map((x, i) => ({ opcion: i + 1, profesional: x.proName, cuando: E.slotLabel(x.start) })) }; } }
       let r = E.offerSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, date: fecha, fromDate: desde, part: momento });
       let ese_dia_sin_lugar = false;
       if (!r.slots.length && fecha && r.reason !== 'PRO_CANT') { ese_dia_sin_lugar = true; r = E.offerSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, fromDate: fecha, part: momento }); }
@@ -306,7 +315,7 @@ function localMedia(E, convId, media) {
 // ---------- Agente con IA (modelo configurable en el servidor) ----------
 const AI_TOOLS = [
   { name: 'consultar_catalogo', description: 'Precios y duración reales. Pasá el texto del servicio que nombró la clienta, o vacío para todo el catálogo.', input_schema: { type: 'object', properties: { texto: { type: 'string' } } } },
-  { name: 'buscar_horarios', description: 'Horarios reales disponibles (hasta 2). Aplica las reglas del estudio. Usalo siempre antes de ofrecer horarios.', input_schema: { type: 'object', properties: { servicio_id: { type: 'integer' }, profesional: { type: 'string', description: 'Sólo si la clienta pidió una profesional' }, fecha: { type: 'string', description: 'YYYY-MM-DD si pidió un día puntual' }, momento: { type: 'string', enum: ['manana', 'tarde'] } }, required: ['servicio_id'] } },
+  { name: 'buscar_horarios', description: 'Horarios reales disponibles (hasta 2). Aplica las reglas del estudio. Usalo siempre antes de ofrecer horarios. Si pidió un horario puntual, pasá fecha y hora: te dice si ese horario exacto está libre. Nunca digas que un horario no está sin haberlo buscado así.', input_schema: { type: 'object', properties: { servicio_id: { type: 'integer' }, profesional: { type: 'string', description: 'Sólo si la clienta pidió una profesional' }, fecha: { type: 'string', description: 'YYYY-MM-DD si pidió un día puntual' }, momento: { type: 'string', enum: ['manana', 'tarde'] }, hora: { type: 'string', description: 'HH:MM si pidió un horario puntual (ej. "a las 16" → 16:00). Siempre con fecha.' } }, required: ['servicio_id'] } },
   { name: 'reservar', description: 'Reserva una de las opciones devueltas por buscar_horarios. Devuelve el estado real del turno.', input_schema: { type: 'object', properties: { opcion: { type: 'integer' } }, required: ['opcion'] } },
   { name: 'guardar_datos', description: 'Guarda los datos de la clienta que pide la turnera: nombre, apellido, mail y fecha de nacimiento (los que te haya dado). Si dice que no tiene o no quiere dar mail, mandá sin_mail: true.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' }, email: { type: 'string' }, fecha_nacimiento: { type: 'string', description: 'como la escribió, ej 14/03/1995' }, sin_mail: { type: 'boolean' } } } },
   { name: 'info_estudio', description: 'Dirección, horario, seña, políticas, cuidados y preguntas frecuentes del estudio. Usalo antes de responder cualquier consulta sobre políticas o cuidados.', input_schema: { type: 'object', properties: {} } },
@@ -430,7 +439,7 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
     for (const u of uses) {
       const a = u.input || {}; let out;
       if (u.name === 'consultar_catalogo') out = T.catalogo(a.texto);
-      else if (u.name === 'buscar_horarios') out = T.horarios({ servicio_id: a.servicio_id, profesional: a.profesional, fecha: a.fecha, momento: a.momento });
+      else if (u.name === 'buscar_horarios') out = T.horarios({ servicio_id: a.servicio_id, profesional: a.profesional, fecha: a.fecha, momento: a.momento, hora: a.hora });
       else if (u.name === 'reservar') out = T.reservar(a.opcion, true);
       else if (u.name === 'guardar_nombre') out = T.guardarNombre(a.nombre, a.apellido);
       else if (u.name === 'guardar_datos') out = T.guardarDatos(a);
