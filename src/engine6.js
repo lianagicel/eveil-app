@@ -268,7 +268,10 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
   // ---- WhatsApp en el celular del local (coexistencia) ----
   // Lo que una de las chicas responde desde la app queda en la conversación y Alba se calla con esa clienta un rato.
   const digits = x => String(x || '').replace(/\D/g, '');
-  E.waTestAllowed = phone => { const st = S(); if (!st.wa_test_mode) return true;
+  // Números de las dueñas: pueden enseñarle a Alba ("Corrección: ...") y siempre les contesta (también en modo prueba)
+  E.isTrainer = phone => { const list = String(S().trainer_phones || '').split(/[,;\s]+/).map(digits).filter(Boolean); const p = digits(phone);
+    return !!p && list.some(n => n === p || (n.length >= 8 && p.endsWith(n.slice(-8)))); };
+  E.waTestAllowed = phone => { const st = S(); if (!st.wa_test_mode || E.isTrainer(phone)) return true;
     const list = String(st.wa_test_numbers || '').split(/[,;\s]+/).map(digits).filter(Boolean);
     const p = digits(phone); return list.some(n => n === p || (n.length >= 8 && p.endsWith(n.slice(-8)))); };
   E.recordEcho = (phone, text, waId) => {
