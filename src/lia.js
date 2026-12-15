@@ -100,18 +100,29 @@ export function makeTools(E, convId) {
       return { servicio: svc.name, motivo: r.reason, profesionales_que_lo_hacen: r.capable, ese_dia_sin_lugar,
         opciones: r.slots.map((s, i) => ({ opcion: i + 1, profesional: s.proName, cuando: E.slotLabel(s.start) })) };
     },
-    reservar(opcion) {
+    reservar(opcion, completo = false) {
       const st = conv().state; const slot = (st.offered || [])[Number(opcion) - 1];
       if (!slot) return { ok: false, error: 'Esa opción no existe: primero buscá horarios' };
       const c = client();
-      if (!c.first_name || !c.last_name) { setState({ awaitingName: true, pendingSlot: slot }); return { ok: false, error: 'FALTA_NOMBRE_Y_APELLIDO' }; }
+      // La turnera pide nombre, apellido, mail y fecha de nacimiento: Alba los pide todos juntos antes de reservar
+      if (!completo && (!c.first_name || !c.last_name)) { setState({ awaitingName: true, pendingSlot: slot }); return { ok: false, error: 'FALTA_NOMBRE_Y_APELLIDO' }; }
+      const falta = completo ? faltanDatos(c, st) : [];
+      if (falta.length) { setState({ awaitingName: !c.first_name || !c.last_name, pendingSlot: slot }); return { ok: false, error: 'FALTAN_DATOS', faltan: falta, como: 'Pedíselos en UN solo mensaje (ej: "Para reservarte pasame nombre y apellido, tu mail y tu fecha de nacimiento 😊"), guardalos con guardar_datos y volvé a reservar con la misma opción. El mail es para mandarle la confirmación y el recordatorio.' }; }
       const r = E.book({ clientId: c.id, serviceId: slot.serviceId, proId: slot.proId, start: slot.start, source: 'lia' });
       if (!r.ok) return { ok: false, error: r.reason === 'SLOT_TAKEN' ? 'HORARIO_RECIEN_OCUPADO' : r.reason };
       setState({ offered: [], pendingSlot: null, awaitingName: false, thinking: false }); E.clearIntent(convId);
+      if (c.email && E.queueEmail) { try { E.queueEmail('turno_reservado', r.appointment.id); E.scheduleEmailReminder && E.scheduleEmailReminder(r.appointment.id); } catch (e) {} }
       const a = r.appointment, S = E.settings();
       return { ok: true, estado: a.status, servicio: a.service_name, profesional: a.pro_name, cuando: E.slotLabel(a.start_min), sena: a.deposit_amount, sena_pagada: !!a.deposit_paid, alias: S.bank_alias, titular: S.bank_holder };
     },
     guardarNombre(first_name, last_name) { E.updateClient({ id: conv().client_id, first_name, last_name }); setState({ awaitingName: false }); return { ok: true }; },
+    guardarDatos({ nombre, apellido, email, fecha_nacimiento, sin_mail }) { const up = { id: conv().client_id }; const err = [];
+      if (nombre) up.first_name = String(nombre).trim(); if (apellido) up.last_name = String(apellido).trim();
+      if (email) { const e = String(email).trim().toLowerCase(); if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) up.email = e; else err.push('el mail no parece válido: pedíselo de nuevo'); }
+      if (fecha_nacimiento) { const b = parseBirth(fecha_nacimiento); if (b) up.birthdate = b; else err.push('no entendí la fecha de nacimiento: pedila como día/mes/año'); }
+      E.updateClient(up); if (sin_mail) setState({ noEmail: true });
+      if (up.first_name || up.last_name) setState({ awaitingName: false });
+      return { ok: !err.length, errores: err, faltan: faltanDatos(client(), conv().state) }; },
     infoEstudio() { const S = E.settings(); return { direccion: S.address, horario: S.studio_hours_text, sena: `${S.deposit_percent}% por transferencia al alias ${S.bank_alias} (a nombre de ${S.bank_holder})`, descuento_efectivo: `${S.cash_discount}%`, politicas_y_cuidados: S.kb_text }; },
     ficha() { const c = client(); return { nombre: c.first_name, apellido: c.last_name, etiquetas: c.tags, visitas: c.visits, club: { miembro: c.club.member, sellos: c.club.available, meta: c.club.needed }, observaciones_internas: E.listNotes(c.id).slice(0, 6).map(n => n.date + ': ' + n.text) }; },
     derivar(motivo) { E.handoff(convId, motivo); return { ok: true }; },
@@ -297,7 +308,7 @@ const AI_TOOLS = [
   { name: 'consultar_catalogo', description: 'Precios y duración reales. Pasá el texto del servicio que nombró la clienta, o vacío para todo el catálogo.', input_schema: { type: 'object', properties: { texto: { type: 'string' } } } },
   { name: 'buscar_horarios', description: 'Horarios reales disponibles (hasta 2). Aplica las reglas del estudio. Usalo siempre antes de ofrecer horarios.', input_schema: { type: 'object', properties: { servicio_id: { type: 'integer' }, profesional: { type: 'string', description: 'Sólo si la clienta pidió una profesional' }, fecha: { type: 'string', description: 'YYYY-MM-DD si pidió un día puntual' }, momento: { type: 'string', enum: ['manana', 'tarde'] } }, required: ['servicio_id'] } },
   { name: 'reservar', description: 'Reserva una de las opciones devueltas por buscar_horarios. Devuelve el estado real del turno.', input_schema: { type: 'object', properties: { opcion: { type: 'integer' } }, required: ['opcion'] } },
-  { name: 'guardar_nombre', description: 'Guarda nombre y apellido de la clienta.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' } }, required: ['nombre', 'apellido'] } },
+  { name: 'guardar_datos', description: 'Guarda los datos de la clienta que pide la turnera: nombre, apellido, mail y fecha de nacimiento (los que te haya dado). Si dice que no tiene o no quiere dar mail, mandá sin_mail: true.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' }, email: { type: 'string' }, fecha_nacimiento: { type: 'string', description: 'como la escribió, ej 14/03/1995' }, sin_mail: { type: 'boolean' } } } },
   { name: 'info_estudio', description: 'Dirección, horario, seña, políticas, cuidados y preguntas frecuentes del estudio. Usalo antes de responder cualquier consulta sobre políticas o cuidados.', input_schema: { type: 'object', properties: {} } },
   { name: 'confirmar_asistencia', description: 'La clienta confirma que viene a su próximo turno (por ejemplo responde "confirmo" o "sí, voy" al recordatorio). Marca la asistencia confirmada de sus turnos de las próximas 48 h.', input_schema: { type: 'object', properties: {} } },
   { name: 'ver_ficha', description: 'Datos guardados de la clienta (nombre, etiquetas, Éveil Club).', input_schema: { type: 'object', properties: {} } },
@@ -356,7 +367,7 @@ CÓMO ATIENDE EL EQUIPO (seguí este orden, de a una pregunta por mensaje, salvo
 3) Lifting o laminado (pestañas o cejas): preguntá hace cuánto se lo hizo la última vez. Si pasó menos de un mes y medio (6 semanas), explicale con amabilidad que todavía no se puede repetir y ofrecé buscarle turno cuando se cumpla.
 4) Después preguntá qué día y horario le queda más cómodo, y recién ahí buscá disponibilidad con buscar_horarios para ESE día/momento.
 5) Ofrecé como máximo 2 horarios, aunque haya muchos más.
-6) Cuando elige, pedí nombre y apellido si no los tenés, y reservá.
+6) Cuando elige el horario, si te faltan datos (nombre y apellido, mail o fecha de nacimiento) pedíselos TODOS JUNTOS en un solo mensaje, guardalos con guardar_datos y reservá. No pidas los que ya tenés.
 VENDER Y CERRAR (sos recepcionista y también vendedora; la meta es que la clienta salga con turno):
 - Cuando muestra interés (pregunta el precio de un servicio, dice "genial", "sí", "dale", "me interesa"), avanzá al turno: si ya sabés el día, buscá y ofrecé 2 horarios; si no, preguntá qué día le queda.
 - Si duda entre dos servicios parecidos (kapping o soft gel, semi o kapping, laminado o Brow Ritual), NO la frenes ni la derives: recomendá uno con un motivo corto según lo que te contó, y decile que igual lo termina de definir en el turno con la profesional al ver cómo están sus uñas/cejas. Reservá con ese servicio y aclarale que si en el turno cambia, se ajusta ahí. Nunca derives a recepción una duda de qué servicio elegir.
@@ -420,8 +431,9 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
       const a = u.input || {}; let out;
       if (u.name === 'consultar_catalogo') out = T.catalogo(a.texto);
       else if (u.name === 'buscar_horarios') out = T.horarios({ servicio_id: a.servicio_id, profesional: a.profesional, fecha: a.fecha, momento: a.momento });
-      else if (u.name === 'reservar') out = T.reservar(a.opcion);
+      else if (u.name === 'reservar') out = T.reservar(a.opcion, true);
       else if (u.name === 'guardar_nombre') out = T.guardarNombre(a.nombre, a.apellido);
+      else if (u.name === 'guardar_datos') out = T.guardarDatos(a);
       else if (u.name === 'ver_ficha') out = T.ficha();
       else if (u.name === 'confirmar_asistencia') { const list = E.db.all(`SELECT id, token FROM appointments WHERE client_id=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') AND start_min BETWEEN ? AND ?`, [conv.client_id, E.now(), E.now() + 48 * 60]);
         out = list.length ? { ok: true, confirmados: list.map(x => { E.db.run('UPDATE appointments SET attendance_confirmed_at=? WHERE id=?', [E.now(), x.id]); E.log && E.log(x.id, 'Clienta (WhatsApp)', 'Confirmó asistencia'); const a = E.getAppt(x.id); return `${a.service_name} ${a.time} con ${a.pro_name}`; }) } : { ok: false, error: 'No tiene turnos en las próximas 48 h' }; }
@@ -506,6 +518,15 @@ ${svcs.map(x => `${x.id} · ${x.category} · ${x.name} · ${x.duration}`).join('
   return 'No pude terminar de agendarlo, cargalo desde la turnera 🙏';
 }
 
+// Datos que pide la turnera para reservar
+function faltanDatos(c, st = {}) { const f = [];
+  if (!c.first_name || !c.last_name) f.push('nombre y apellido'); if (!c.email && !st.noEmail) f.push('mail'); if (!c.birthdate) f.push('fecha de nacimiento'); return f; }
+function parseBirth(x) { const t = String(x).trim(); let m;
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  if ((m = /^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{2}|\d{4})$/.exec(t))) { let y = Number(m[3]); if (y < 100) y += y > 30 ? 1900 : 2000;
+    const d = Number(m[1]), mo = Number(m[2]); if (d < 1 || d > 31 || mo < 1 || mo > 12 || y < 1920 || y > new Date().getFullYear() - 10) return null;
+    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`; }
+  return null; }
 export function invented(text, facts) {
   for (const m of text.matchAll(/\$\s?([\d.]+)/g)) if (!facts.has(m[1].replace(/\./g, ''))) return true;
   for (const m of text.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) if (!facts.has(m[1]) && !facts.has(m[1] + m[2])) return true;
