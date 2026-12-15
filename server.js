@@ -142,7 +142,7 @@ setAi(env.AI_API_KEY || env.ANTHROPIC_API_KEY || SEC.ai_key || '');
 const gcalOCfg = { clientId: SEC.gcal_client_id || '', clientSecret: SEC.gcal_client_secret || '' };
 if (!SEC.gcal_state_key) { const s0 = readSecrets(); s0.gcal_state_key = crypto.randomBytes(24).toString('hex'); writeSecrets(s0); SEC.gcal_state_key = s0.gcal_state_key; }
 const gcalO = createGcalOAuth(E, { cfg: gcalOCfg, publicUrl: () => (E.settings().public_url || '').replace(/\/$/, ''), secret: SEC.gcal_state_key, log: m => console.log(m) });
-const lia = createLia(E, { getAi: () => ai, log: m => console.log('[asistente]', m), hooks: { mpLink: tok => mpLink(tok) } });
+const lia = createLia(E, { getAi: () => ai, log: m => console.log('[asistente]', m), hooks: { mpLink: tok => mpLink(tok) }, debounceMs: 10_000 });
 const gcfg = gcalConfig(); const gcal = gcfg.enabled ? createGcal(gcfg) : null;
 let gsyncing = false;
 async function syncCalendars() { if (!gcal || gsyncing) return; gsyncing = true; try { await syncPending(E, gcal); } finally { gsyncing = false; } }
