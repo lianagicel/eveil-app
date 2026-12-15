@@ -320,7 +320,7 @@ export function anthropicClient({ apiKey, model = 'claude-sonnet-5-5', baseUrl =
   };
 }
 
-async function aiAgent(E, convId, call, { media = null, hooks = {} } = {}) {
+async function aiAgent(E, convId, call, { media = null, hooks = {}, uptoId = null } = {}) {
   const T = makeTools(E, convId); const S = E.settings(); const conv = E.getConv(convId); const c = E.getClient(conv.client_id);
   const today = absDate(E.now());
   const kbIdx = E.kbIndex();
@@ -361,6 +361,7 @@ VENDER Y CERRAR (sos recepcionista y también vendedora; la meta es que la clien
 - Si trae producto de otro lugar, sumá el retiro al turno.
 - Ya con el turno elegido, ofrecé UNA sola cosa extra que le sume (ej: semi en pies, french o efecto aurora, tinte con el lifting) con su precio, y si dice que no, no insistas.
 - No dejes a la clienta esperando una respuesta que podés dar vos: si algo lo resuelve la profesional en el turno, decíselo y reservá igual.
+IDA Y VUELTA: contestá el último mensaje de la clienta como en una charla de WhatsApp. Si ya le respondiste algo en tu mensaje anterior, no lo repitas ni pidas perdón dos veces por lo mismo.
 RESPONDÉ SÓLO LO QUE TE PREGUNTAN (esto es lo más importante):
 - Si hace una pregunta puntual (dónde queda, cuál es el timbre, si tiene turno, a qué hora es su turno, cómo llegar, horarios del local, medios de pago, si puede ir acompañada), contestá SÓLO eso y terminá ahí. NO ofrezcas horarios, NO preguntes "¿querés reservar?", NO agregues nada más. Si ella quiere turno, te lo va a pedir.
 - NUNCA ofrezcas horarios que la clienta no pidió. Ofrecés horarios sólo cuando ya te dijo que quiere turno, para qué servicio y qué día/momento le queda cómodo.
@@ -394,7 +395,8 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
   const msgs = [];
   // Sólo la charla reciente (últimas 8 h): una consulta de ayer no tiene que mezclarse con la de hoy
   const recentFrom = E.now() - 8 * 60;
-  for (const m of E.messages(convId).filter(m => m.created_at >= recentFrom).slice(-16)) {
+  // Sólo hasta el mensaje que se está contestando (los que llegaron después se contestan en su turno)
+  for (const m of E.messages(convId).filter(m => m.created_at >= recentFrom && (!uptoId || m.direction === 'out' || m.id <= uptoId)).slice(-16)) {
     const role = m.direction === 'in' ? 'user' : 'assistant';
     if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += '\n' + m.body; else msgs.push({ role, content: m.body });
   }
@@ -451,6 +453,7 @@ export function invented(text, facts) {
 
 export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {}, debounceMs = 0 } = {}) {
   const AI = () => (getAi ? getAi() : ai0);
+  const queue = new Map();
   return {
     async handleInbound(phone, text, profile = null, waId = null, media = null) {
       const isAudio = /^\[(audio|voice)\]$/.test(String(text || '').trim());
@@ -458,16 +461,21 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (media && media.dataUrl && !r.duplicate) { media.fileId = E.saveFile({ kind: 'wa_media', dataUrl: media.dataUrl, name: 'WhatsApp' }); E.db.run('UPDATE messages SET media_id=? WHERE id=(SELECT MAX(id) FROM messages WHERE conversation_id=?)', [media.fileId, r.conv.id]); }
       if (r.duplicate) return { duplicate: true };
       if (r.conv.paused) return { paused: true, reply: null };
-      // Ida y vuelta rápido, sin duplicados: si Alba tenía una respuesta "escribiéndose" para este chat y llega otro
-      // mensaje, esa respuesta se descarta y la nueva contesta con todo el contexto (más abajo, si mientras pensaba
-      // llegó otro mensaje, esta respuesta no se manda: la contesta la del mensaje nuevo).
-      E.db.run(`DELETE FROM messages WHERE conversation_id=? AND direction='out' AND author='lia' AND status='pendiente_envio' AND template IS NULL`, [r.conv.id]);
-      const lastIn = () => E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id;
-      const myIn = lastIn();
-      if (debounceMs) { await new Promise(res => setTimeout(res, debounceMs)); if (lastIn() !== myIn) return { merged: true, reply: null }; if (E.getConv(r.conv.id).paused) return { paused: true, reply: null }; }
+      // Cada mensaje tiene su respuesta, de a uno y en orden: si la clienta manda varios seguidos, Alba contesta el
+      // primero y recién después arma la del siguiente, viendo lo que ya contestó (así no se repite ni se contradice).
+      const myIn = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id;
+      const prev = queue.get(r.conv.id) || Promise.resolve(); let done; const mine = new Promise(res => (done = res));
+      const tail = prev.then(() => mine); queue.set(r.conv.id, tail);
+      await prev;
+      try { return await answer(r, text, media, isAudio, myIn); } finally { done(); if (queue.get(r.conv.id) === tail) queue.delete(r.conv.id); }
+    },
+  };
+  async function answer(r, text, media, isAudio, myIn) {
+      if (E.getConv(r.conv.id).paused) return { paused: true, reply: null };
+      if (debounceMs) await new Promise(res => setTimeout(res, debounceMs));
       // Si una foto llegó en un mensaje anterior que todavía no se contestó, se tiene en cuenta igual
       if (!media) { const lastOut = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='out'`, [r.conv.id]).id || 0;
-        const mm = E.db.get(`SELECT media_id FROM messages WHERE conversation_id=? AND direction='in' AND id>? AND media_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [r.conv.id, lastOut]);
+        const mm = E.db.get(`SELECT media_id FROM messages WHERE conversation_id=? AND direction='in' AND id>? AND id<=? AND media_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [r.conv.id, lastOut, myIn]);
         const f = mm && E.getFile(mm.media_id); const m2 = f && /^data:([^;]+);base64,(.*)$/s.exec(f.data);
         if (m2) media = { mime: m2[1], data: m2[2], dataUrl: f.data, fileId: f.id }; }
       if (/^\[(reaction|reacción|sticker)\]$/i.test(String(text || '').trim())) return { reply: null, engine: 'reaccion' };
@@ -499,7 +507,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (ai && E.settings().ai_enabled) {
         try {
           const before = E.getConv(r.conv.id).paused;
-          const out = await aiAgent(E, r.conv.id, ai, { media, hooks });
+          const out = await aiAgent(E, r.conv.id, ai, { media, hooks, uptoId: myIn });
           for (const m of E.messages(r.conv.id).slice(-14)) String(m.body || '').replace(/\d[\d.]*/g, n => { out.facts.add(n.replace(/\./g, '')); return n; });
           if (invented(out.text, out.facts)) {
             log('IA descartada por dato no verificado: ' + out.text);
@@ -510,9 +518,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         } catch (e) { log('IA falló, uso agente local: ' + e.message); }
       }
       if (reply == null) reply = media ? localMedia(E, r.conv.id, media) : localAgent(E, r.conv.id, text);
-      if (reply && lastIn() !== myIn) return { merged: true, reply: null }; // llegó otro mensaje mientras pensaba: contesta ése
       if (reply) { E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); if (engine === 'ia' && E.scheduleNudge) E.scheduleNudge(r.conv.id, reply); }
       return { reply, engine, conv: E.getConv(r.conv.id) };
-    },
-  };
+  }
 }
