@@ -118,7 +118,7 @@ export function makeTools(E, convId) {
       const falta = completo ? faltanDatos(c, st) : [];
       if (falta.length) { setState({ awaitingName: !c.first_name || !c.last_name, pendingSlot: slot }); return { ok: false, error: 'FALTAN_DATOS', faltan: falta, como: 'Pedíselos en UN solo mensaje (ej: "Para reservarte pasame nombre y apellido, tu mail y tu fecha de nacimiento 😊"), guardalos con guardar_datos y volvé a reservar con la misma opción. El mail es para mandarle la confirmación y el recordatorio.' }; }
       const r = E.book({ clientId: c.id, serviceId: slot.serviceId, proId: slot.proId, start: slot.start, source: 'lia' });
-      if (!r.ok) return { ok: false, error: r.reason === 'SLOT_TAKEN' ? 'HORARIO_RECIEN_OCUPADO' : r.reason };
+      if (!r.ok) return { ok: false, error: r.reason === 'SLOT_TAKEN' || r.reason === 'SIN_PUESTO' ? 'HORARIO_RECIEN_OCUPADO' : r.reason };
       setState({ offered: [], pendingSlot: null, awaitingName: false, thinking: false }); E.clearIntent(convId);
       if (c.email && E.queueEmail) { try { E.queueEmail('turno_reservado', r.appointment.id); E.scheduleEmailReminder && E.scheduleEmailReminder(r.appointment.id); } catch (e) {} }
       const a = r.appointment, S = E.settings();
@@ -382,6 +382,9 @@ VENDER Y CERRAR (sos recepcionista y también vendedora; la meta es que la clien
 - Si duda entre dos servicios parecidos (kapping o soft gel, semi o kapping, laminado o Brow Ritual), NO la frenes ni la derives: recomendá uno con un motivo corto según lo que te contó, y decile que igual lo termina de definir en el turno con la profesional al ver cómo están sus uñas/cejas. Reservá con ese servicio y aclarale que si en el turno cambia, se ajusta ahí. Nunca derives a recepción una duda de qué servicio elegir.
 - Si trae producto de otro lugar, sumá el retiro al turno.
 - Ya con el turno elegido, ofrecé UNA sola cosa extra que le sume (ej: semi en pies, french o efecto aurora, tinte con el lifting) con su precio, y si dice que no, no insistas.
+ESPACIO DEL ESTUDIO: hay 3 mesas de manicura (manos) y 2 camillas (pies, pestañas, cejas y faciales). buscar_horarios ya descuenta los puestos ocupados: los horarios que te da son reales, confiá en ellos y no inventes otros.
+- Lo ÚNICO que se puede hacer en simultáneo es pies + pestañas a la MISMA clienta (dos profesionales a la vez en la misma camilla). Si quiere pies y pestañas, ofrecéselo como ventaja ("te las hacemos al mismo tiempo y ahorrás tiempo ✨"): buscá un servicio con fecha y hora, reservalo, después buscá el otro con la MISMA fecha y hora y reservalo también. Si para el segundo no hay a esa hora, ofrecé el más cercano.
+- Cualquier otra combinación (manos + pies, manos + pestañas, etc.) va una después de la otra, nunca a la vez.
 - No dejes a la clienta esperando una respuesta que podés dar vos: si algo lo resuelve la profesional en el turno, decíselo y reservá igual.
 IDA Y VUELTA: contestá el último mensaje de la clienta como en una charla de WhatsApp. Si ya le respondiste algo en tu mensaje anterior, no lo repitas ni pidas perdón dos veces por lo mismo.
 RESPONDÉ SÓLO LO QUE TE PREGUNTAN (esto es lo más importante):
@@ -514,9 +517,9 @@ ${svcs.map(x => `${x.id} · ${x.category} · ${x.name} · ${x.duration}`).join('
             const pro = E.proByName(a.profesional || (who.pro ? who.name : '')) || (E.prosFor(a.servicios || []).length === 1 ? E.prosFor(a.servicios)[0] : null);
             if (!pro) out = { error: 'Falta la profesional: preguntá con quién' };
             else { const start = toAbs(a.fecha, a.hora);
-              const r = E.bookMulti({ clientId: c.id, serviceIds: a.servicios, proId: pro.id, start, notes: a.nota || '', by: `staff:${who.name} (WhatsApp)`, source: 'recepcion', force: true });
+              const r = E.bookMulti({ clientId: c.id, serviceIds: a.servicios, proId: pro.id, start, notes: a.nota || '', by: `staff:${who.name} (WhatsApp)`, source: 'recepcion', force: true, checkStations: true });
               out = r.ok ? { ok: true, turno: { clienta: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.phone, servicios: r.appointment.service_name, dia: r.appointment.date, hora: r.appointment.time, profesional: pro.name, estado: r.appointment.status } }
-                : { error: r.reason === 'SLOT_TAKEN' ? `${pro.name} ya tiene un turno que se pisa con ese horario` : r.reason === 'PRO_CANT' ? `${pro.name} no hace ese servicio` : r.reason } ; }
+                : { error: r.reason === 'SLOT_TAKEN' ? `${pro.name} ya tiene un turno que se pisa con ese horario` : r.reason === 'PRO_CANT' ? `${pro.name} no hace ese servicio` : r.reason === 'SIN_PUESTO' ? `a esa hora están ocupadas todas las ${E.stationOf(a.servicios) === 'mesa' ? 'mesas de manicura (3)' : 'camillas (2)'}: proponé otro horario` : r.reason } ; }
           }
         }
       } catch (e) { out = { error: e.message }; }

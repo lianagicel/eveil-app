@@ -190,6 +190,7 @@ import { extend3 } from './engine3.js';
 import { extend4 } from './engine4.js';
 import { extend5 } from './engine5.js';
 import { extend6 } from './engine6.js';
+import { extend7 } from './engine7.js';
 export { normAR, fmtDate, longDay } from './engine2.js';
 // ---------- Motor ----------
 export function createEngine(db, opts = {}) {
@@ -888,5 +889,5 @@ export function createEngine(db, opts = {}) {
     JOIN clients c ON c.id=a.client_id JOIN services s ON s.id=a.service_id JOIN professionals p ON p.id=a.pro_id WHERE a.gcal_dirty=1 AND a.date>=? ORDER BY a.id LIMIT ?`, [addDays(absDate(E.now()), -7), limit]).map(a => { const u = get('SELECT role, perms FROM users WHERE pro_id=? AND active=1 ORDER BY role LIMIT 1', [a.pro_id]);
       const show_money = !u || u.role === 'admin' || !!JSON.parse(u.perms || '{}').ver_montos; return { ...a, ...E.apptMoney(a), show_money }; });
   E.gcalDone = (id, eventId, calId) => run('UPDATE appointments SET gcal_dirty=0, gcal_event_id=?, gcal_cal_id=? WHERE id=?', [eventId, calId, id]);
-  return extend6(extend5(extend4(extend3(extend(E)))));
+  return extend7(extend6(extend5(extend4(extend3(extend(E))))));
 }
