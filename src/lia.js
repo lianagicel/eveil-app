@@ -458,18 +458,18 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (media && media.dataUrl && !r.duplicate) { media.fileId = E.saveFile({ kind: 'wa_media', dataUrl: media.dataUrl, name: 'WhatsApp' }); E.db.run('UPDATE messages SET media_id=? WHERE id=(SELECT MAX(id) FROM messages WHERE conversation_id=?)', [media.fileId, r.conv.id]); }
       if (r.duplicate) return { duplicate: true };
       if (r.conv.paused) return { paused: true, reply: null };
-      // Mensajes seguidos ("Genial" / "Siii" / "mañana tienen?"): se espera un momento y se contesta una sola vez a todo junto.
-      // Si Alba tenía una respuesta "escribiéndose" para ese chat, se descarta: la nueva la reemplaza con todo el contexto.
+      // Ida y vuelta rápido, sin duplicados: si Alba tenía una respuesta "escribiéndose" para este chat y llega otro
+      // mensaje, esa respuesta se descarta y la nueva contesta con todo el contexto (más abajo, si mientras pensaba
+      // llegó otro mensaje, esta respuesta no se manda: la contesta la del mensaje nuevo).
       E.db.run(`DELETE FROM messages WHERE conversation_id=? AND direction='out' AND author='lia' AND status='pendiente_envio' AND template IS NULL`, [r.conv.id]);
-      if (debounceMs) { const myId = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id;
-        await new Promise(res => setTimeout(res, debounceMs));
-        if (E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id !== myId) return { merged: true, reply: null };
-        if (E.getConv(r.conv.id).paused) return { paused: true, reply: null };
-        // Si en la ráfaga vino una foto en un mensaje anterior, se la pasamos igual a la respuesta única
-        if (!media) { const lastOut = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='out'`, [r.conv.id]).id || 0;
-          const mm = E.db.get(`SELECT media_id FROM messages WHERE conversation_id=? AND direction='in' AND id>? AND media_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [r.conv.id, lastOut]);
-          const f = mm && E.getFile(mm.media_id); const m2 = f && /^data:([^;]+);base64,(.*)$/s.exec(f.data);
-          if (m2) media = { mime: m2[1], data: m2[2], dataUrl: f.data, fileId: f.id }; } }
+      const lastIn = () => E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id;
+      const myIn = lastIn();
+      if (debounceMs) { await new Promise(res => setTimeout(res, debounceMs)); if (lastIn() !== myIn) return { merged: true, reply: null }; if (E.getConv(r.conv.id).paused) return { paused: true, reply: null }; }
+      // Si una foto llegó en un mensaje anterior que todavía no se contestó, se tiene en cuenta igual
+      if (!media) { const lastOut = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='out'`, [r.conv.id]).id || 0;
+        const mm = E.db.get(`SELECT media_id FROM messages WHERE conversation_id=? AND direction='in' AND id>? AND media_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [r.conv.id, lastOut]);
+        const f = mm && E.getFile(mm.media_id); const m2 = f && /^data:([^;]+);base64,(.*)$/s.exec(f.data);
+        if (m2) media = { mime: m2[1], data: m2[2], dataUrl: f.data, fileId: f.id }; }
       if (/^\[(reaction|reacción|sticker)\]$/i.test(String(text || '').trim())) return { reply: null, engine: 'reaccion' };
       // Audios: Alba no los puede escuchar; pide que lo escriba y avisa al equipo
       if (isAudio) { E.setAttention(r.conv.id, 'Mandó un audio: escuchalo en el celular');
@@ -510,6 +510,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         } catch (e) { log('IA falló, uso agente local: ' + e.message); }
       }
       if (reply == null) reply = media ? localMedia(E, r.conv.id, media) : localAgent(E, r.conv.id, text);
+      if (reply && lastIn() !== myIn) return { merged: true, reply: null }; // llegó otro mensaje mientras pensaba: contesta ése
       if (reply) { E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); if (engine === 'ia' && E.scheduleNudge) E.scheduleNudge(r.conv.id, reply); }
       return { reply, engine, conv: E.getConv(r.conv.id) };
     },
