@@ -451,7 +451,8 @@ export function invented(text, facts) {
   return false;
 }
 
-export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {}, debounceMs = 0 } = {}) {
+const ACK = /^(genial|s[ií]+|dale+|ok+|oki|okey|perfecto|buen[ií]simo|b[aá]rbaro|joya|listo|gracias|mil gracias|bueno|ah+|aj[aá]|claro|s[uú]per|re bien|[\p{Extended_Pictographic}\s!.👍🏻🙌❤️]+)[!.\s]*$/iu;
+export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {}, ackWaitMs = 0 } = {}) {
   const AI = () => (getAi ? getAi() : ai0);
   const queue = new Map();
   return {
@@ -464,6 +465,10 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       // Cada mensaje tiene su respuesta, de a uno y en orden: si la clienta manda varios seguidos, Alba contesta el
       // primero y recién después arma la del siguiente, viendo lo que ya contestó (así no se repite ni se contradice).
       const myIn = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id;
+      // "Genial", "Siii", "dale", "ok", un emoji: se espera un ratito por si sigue escribiendo. Si manda algo más
+      // (ej. "mañana tienen?"), se contesta eso y el "genial" queda sin respuesta propia. Si no manda nada, se contesta.
+      if (ackWaitMs && ACK.test(String(text || '').trim())) { await new Promise(res => setTimeout(res, ackWaitMs));
+        if (E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id !== myIn) return { merged: true, reply: null }; }
       const prev = queue.get(r.conv.id) || Promise.resolve(); let done; const mine = new Promise(res => (done = res));
       const tail = prev.then(() => mine); queue.set(r.conv.id, tail);
       await prev;
@@ -472,7 +477,6 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
   };
   async function answer(r, text, media, isAudio, myIn) {
       if (E.getConv(r.conv.id).paused) return { paused: true, reply: null };
-      if (debounceMs) await new Promise(res => setTimeout(res, debounceMs));
       // Si una foto llegó en un mensaje anterior que todavía no se contestó, se tiene en cuenta igual
       if (!media) { const lastOut = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='out'`, [r.conv.id]).id || 0;
         const mm = E.db.get(`SELECT media_id FROM messages WHERE conversation_id=? AND direction='in' AND id>? AND id<=? AND media_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [r.conv.id, lastOut, myIn]);
