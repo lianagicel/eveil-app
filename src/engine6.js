@@ -39,7 +39,7 @@ export function extend6(E) {
       run(`UPDATE jobs SET status='por_aprobar' WHERE kind='review' AND status='programado'`); }
     if (!get("SELECT 1 FROM settings WHERE key='review_fu_v1'")) { E.setSetting('review_fu_v1', true); E.setSetting('review_after_days', 2); E.setSetting('review_followup', true); }
     const rm = get("SELECT value FROM settings WHERE key='review_message'");
-    if (rm && JSON.parse(rm.value).startsWith('¡Gracias por venir hoy')) E.setSetting('review_message', '¡Hola, {nombre}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}');
+    if (rm && JSON.parse(rm.value).startsWith('¡Gracias por venir hoy')) E.setSetting('review_message', '¡Hola, {nombre}! 🤍 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}');
     E.ensureCareSeed();
     // Mensajes v2 (voz Éveil): se reemplazan sólo los que nadie editó
     if (!S().held_fix1) { // arreglo: avisos de turnos pagos que se descartaron por error
@@ -210,7 +210,7 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
   // La profesional viene atrasada: Alba le avisa a la clienta antes de que llegue
   E.proDelay = ({ id, minutes = 15, by = 'staff' }) => { const a = E.getAppt(id); if (!a || !['pendiente_sena', 'confirmado'].includes(a.status)) return { ok: false };
     const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]), conv = E.convForClient(c.id), m = Math.max(5, Math.round(Number(minutes) || 15));
-    const text = `Hola${c.first_name ? ', ' + c.first_name : ''}. Te escribo para avisarte que ${a.pro_name} viene con unos ${m} minutos de demora con el turno anterior. Si preferís llegar un poquito más tarde, perfecto. Perdón por el cambio 💛`;
+    const text = `Hola${c.first_name ? ', ' + c.first_name : ''}. Te escribo para avisarte que ${a.pro_name} viene con unos ${m} minutos de demora con el turno anterior. Si preferís llegar un poquito más tarde, perfecto. Perdón por el cambio 🤍`;
     E.log(a.id, by, 'Avisó demora a la clienta', m + ' min'); return E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_demora', params: [c.first_name || '', a.pro_name, String(m)] }); };
 
   // ======================= Después del servicio: cuidados, reseña a los 2 días y recibo =======================
@@ -224,7 +224,7 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
     const care = [...new Set(E.apptServices(a).map(s => (E.getService(s.service_id) || {}).care_text).filter(Boolean))].join(' ');
     if (!care) return ['omitido', 'sin cuidados cargados']; const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]), conv = E.convForClient(c.id);
     const svc = E.apptServices(a).map(s => lc(s.name)).join(' + ');
-    const r = E.sendToConv(conv.id, { text: `${c.first_name ? c.first_name + ', te' : 'Te'} dejo los cuidados para tu ${svc} 💛 ${care}`, author: 'auto', template: 'eveil_cuidados', params: [c.first_name || '', svc, care], jobId: j.id });
+    const r = E.sendToConv(conv.id, { text: `${c.first_name ? c.first_name + ', te' : 'Te'} dejo los cuidados para tu ${svc} 🤍 ${care}`, author: 'auto', template: 'eveil_cuidados', params: [c.first_name || '', svc, care], jobId: j.id });
     return [r.ok ? 'enviado' : 'omitido', r.ok ? 'cuidados' : r.reason]; };
   // Reseña / Éveil Club: si review_needs_ok, el equipo aprueba primero a quién se le manda (desde el Home)
   const complete1 = E.completeAppt;
@@ -253,7 +253,7 @@ ${phone ? `<td><a href="https://wa.me/${phone}" style="display:inline-block;back
     const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]), conv = E.convForClient(c.id), svc = E.apptServices(a).map(s => s.name).join(' + ');
     const det = pays.map(p => `${p.kind === 'sena' ? 'Seña' : p.kind === 'gift' ? 'Gift card' : 'Pago'} ${E.accountName ? E.accountName(p.method).toLowerCase() : p.method}: ${money(p.amount)}`).join(' · ');
     const total = pays.reduce((t, p) => t + p.amount, 0);
-    const r = E.sendToConv(conv.id, { text: `¡Gracias por venir${c.first_name ? ', ' + c.first_name : ''}! 💛 Te dejo el detalle de hoy: ${svc} (${fmtDate(a.date)}, con ${a.pro_name}). ${det}. Total abonado: ${money(total)}.`, author: 'auto', template: 'eveil_recibo', params: [c.first_name || '', svc, det, money(total)], jobId: j.id });
+    const r = E.sendToConv(conv.id, { text: `¡Gracias por venir${c.first_name ? ', ' + c.first_name : ''}! 🤍 Te dejo el detalle de hoy: ${svc} (${fmtDate(a.date)}, con ${a.pro_name}). ${det}. Total abonado: ${money(total)}.`, author: 'auto', template: 'eveil_recibo', params: [c.first_name || '', svc, det, money(total)], jobId: j.id });
     return [r.ok ? 'enviado' : 'omitido', r.ok ? 'recibo' : r.reason]; };
   E.lateToday = () => all(`SELECT id FROM appointments WHERE date=? AND late_note IS NOT NULL AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado')`, [absDate(E.now())]).map(r => E.getAppt(r.id));
   // Recordatorios de mañana (para mandar a mano desde el celular mientras WhatsApp no está conectado)

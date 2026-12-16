@@ -201,15 +201,15 @@ function localAgent(E, convId, text) {
       const h = T.horarios({ servicio_id: sv.id, profesional: lv.profesional });
       if (h.opciones && h.opciones.length) return `¡Dale${first() ? ', ' + first() : ''}! ${sv.nombre} con ${lv.profesional}, como la última vez. Tengo ${list(h)}. ¿Cuál te queda mejor?`; }
   }
-  if (HANDOFF.test(t)) { T.derivar(`Derivada automáticamente: "${text}"`); return 'Dale, ya le paso tu mensaje a una de las chicas y te responde por acá en un ratito 💛'; }
-  if (OPTOUT.test(t)) { T.baja(); return 'Listo, no te mandamos más avisos ni recordatorios. Cuando quieras volver, escribinos y te hacemos un lugar 💛'; }
+  if (HANDOFF.test(t)) { T.derivar(`Derivada automáticamente: "${text}"`); return 'Dale, ya le paso tu mensaje a una de las chicas y te responde por acá en un ratito 🤍'; }
+  if (OPTOUT.test(t)) { T.baja(); return 'Listo, no te mandamos más avisos ni recordatorios. Cuando quieras volver, escribinos y te hacemos un lugar 🤍'; }
 
   if (st.awaitingName && !matchService(E, text)) {
     const nm = parseName(text);
     if (!nm) return 'Me faltaría tu nombre y apellido 🙏';
     T.guardarNombre(nm.first_name, nm.last_name);
     if (st.pendingSlot) { const idx = (st.offered || []).findIndex(s => s.start === st.pendingSlot.start && s.proId === st.pendingSlot.proId); return bookText(T.reservar(idx + 1)); }
-    return `¡Gracias, ${nm.first_name}! 💛`;
+    return `¡Gracias, ${nm.first_name}! 🤍`;
   }
   // Cancelar / reprogramar: se avisa al equipo con la política de 48 h
   if (/(cancel\w*|no (voy a |)(poder |puedo )(ir|llegar|asistir|venir)|no voy a (ir|poder ir|llegar)|no llego|reprogram\w*|(cambiar|mover|pasar|correr) (el|mi) turno|cambio de turno|otro dia mi turno)/.test(t)) {
@@ -217,12 +217,12 @@ function localAgent(E, convId, text) {
     if (nx) { const a = E.getAppt(nx.id); const hrs = (a.start_min - E.now()) / 60; const svcs = (E.apptServices ? E.apptServices(a) : []).map(x => lc(x.name || x)).join(' + ') || 'tu turno';
       const hh = String(a.time).replace(/:00$/, ''); const cuando = a.date === today ? `hoy a las ${hh}` : a.date === addDays(today, 1) ? `mañana a las ${hh}` : `el ${prettyDate(a.date)} a las ${hh}`;
       E.handoff(convId, `Quiere cancelar o cambiar su turno de ${cuando}`); save({ unknown: 0, serviceId: null, offered: [] });
-      return `Uh, qué pena 😕 Ya les aviso a las chicas por tu turno de ${svcs} ${cuando}. ` + (a.status === 'confirmado' ? (hrs < 48 ? 'Te cuento que, como faltan menos de 48 h, por nuestras políticas la seña no se puede pasar a otro turno. ' : 'Como avisás con más de 48 h, la seña te queda para el nuevo turno 💛 ') : '') + '¿Qué día te vendría bien para reprogramarlo? Una de las chicas te confirma por acá.'; }
+      return `Uh, qué pena 😕 Ya les aviso a las chicas por tu turno de ${svcs} ${cuando}. ` + (a.status === 'confirmado' ? (hrs < 48 ? 'Te cuento que, como faltan menos de 48 h, por nuestras políticas la seña no se puede pasar a otro turno. ' : 'Como avisás con más de 48 h, la seña te queda para el nuevo turno 🤍 ') : '') + '¿Qué día te vendría bien para reprogramarlo? Una de las chicas te confirma por acá.'; }
     E.handoff(convId, 'Quiere cancelar o cambiar un turno (no lo encontré)');
     return 'No encuentro un turno a tu nombre con este número 🤔 ¿Me pasás tu nombre y apellido y el día del turno? Se lo paso a las chicas y te responden por acá.';
   }
   if (/(lista de precios|lista de servicios|todos los (precios|servicios)|precios de todo|menu de servicios|carta de servicios)/.test(t))
-    return `Acá tenés todos los servicios con precios y horarios libres: ${(S.public_url || '').replace(/\/$/, '')}/reservar 💛 O decime qué te gustaría hacerte (manos, pies, cejas o pestañas) y te paso precio y horarios por acá.`;
+    return `Acá tenés todos los servicios con precios y horarios libres: ${(S.public_url || '').replace(/\/$/, '')}/reservar 🤍 O decime qué te gustaría hacerte (manos, pies, cejas o pestañas) y te paso precio y horarios por acá.`;
   if (PAID.test(t)) { E.setAttention(convId, 'Revisar comprobante de seña'); return '¡Gracias! Ya le paso el comprobante a las chicas para que lo chequeen, y te confirmo el turno por acá ✨'; }
   if (/\bsumarme\b|me sumo|quiero sumarme/.test(t) || (st.clubInvite && /^(si|dale|quiero|me sumo)\b/.test(t))) {
     const r = T.club('sumarme'); return `¡Listo, ya sos parte del Éveil Club! ✨ Desde tu próxima visita vas sumando sellos, y al ${r.needed}° te llevás un premio 🎁`;
@@ -317,10 +317,10 @@ function localAgent(E, convId, text) {
   if (/direccion|donde (estan|queda)|ubicacion|como llego/.test(t)) return `Estamos en ${S.address} 📍 ¿Ya sabés qué te querés hacer? Te paso precio y horarios.`;
   if (/horario|abren|atienden|a que hora/.test(t)) return `Atendemos ${S.studio_hours_text}. ¿Qué te gustaría hacerte? Te busco un lugar.`;
   if (GREET.test(t)) return asist ? `¡Hola${c.first_name ? ', ' + c.first_name : ''}! 😊 ¿En qué te puedo ayudar?` : `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te escribimos de Éveil 😊 ¿En qué te podemos ayudar?`;
-  if (/^(gracias|genial|perfecto|buenisimo|dale|ok)\b/.test(t)) return st.serviceId ? 'De nada 💛 Cuando quieras te reservo, me decís el día y listo.' : 'De nada 💛 ¿Querés que te pase horarios para algún servicio?';
+  if (/^(gracias|genial|perfecto|buenisimo|dale|ok)\b/.test(t)) return st.serviceId ? 'De nada 🤍 Cuando quieras te reservo, me decís el día y listo.' : 'De nada 🤍 ¿Querés que te pase horarios para algún servicio?';
   const unknown = (st.unknown || 0) + 1; save({ unknown });
   if (unknown >= 2) { E.setAttention(convId, `${asist || 'La asistente'} no entendió: "${String(text).slice(0, 80)}"`); save({ unknown: 0 });
-    return 'Perdón, no llegué a entenderte 🙈 Para pasarte precios y horarios contestame con una de estas: *manos*, *pies*, *cejas* o *pestañas*. Si preferís, una de las chicas te escribe por acá en un ratito 💛'; }
+    return 'Perdón, no llegué a entenderte 🙈 Para pasarte precios y horarios contestame con una de estas: *manos*, *pies*, *cejas* o *pestañas*. Si preferís, una de las chicas te escribe por acá en un ratito 🤍'; }
   return 'Perdón, no te entendí bien 🙈 ¿Me contás qué te gustaría hacerte? Manos, pies, cejas o pestañas.';
 }
 
@@ -330,9 +330,9 @@ function localMedia(E, convId, media) {
   if (p) { if (media.fileId) E.db.run('UPDATE files SET appointment_id=? WHERE id=?', [p.id, media.fileId]); E.db.run('UPDATE appointments SET receipt_pending=1 WHERE id=?', [p.id]); E.setAttention(convId, 'Revisar comprobante de seña'); return '¡Gracias! 🙌 Ya le paso el comprobante a las chicas para que lo chequeen, y te confirmo el turno por acá enseguida.'; }
   const conv0 = E.getConv(convId);
   if (E.recentService && E.recentService(conv0.client_id)) { E.reportComplaint({ convId, text: media.text || '', fileId: media.fileId || null, motivo: 'Mandó una foto después de su servicio (revisar si es un problema)', gravedad: 'normal', source: 'alba' });
-    return '¡Gracias por la foto! Ya se la paso a Liana para que la vea y te escribe ella 💛'; }
+    return '¡Gracias por la foto! Ya se la paso a Liana para que la vea y te escribe ella 🤍'; }
   E.setAttention(convId, 'Mandó una foto: verla');
-  return '¡Gracias por la foto! 💛 ¿Querés algo así? Decime qué te gustaría hacerte (cejas, pestañas, manos o pies) y te paso precio y horarios. Igual se la paso a las chicas para que la vean.';
+  return '¡Gracias por la foto! 🤍 ¿Querés algo así? Decime qué te gustaría hacerte (cejas, pestañas, manos o pies) y te paso precio y horarios. Igual se la paso a las chicas para que la vean.';
 }
 
 // ---------- Agente con IA (modelo configurable en el servidor) ----------
@@ -374,7 +374,7 @@ async function aiAgent(E, convId, call, { media = null, hooks = {}, uptoId = nul
   const pend = E.db.get(`SELECT id FROM appointments WHERE client_id=? AND status='pendiente_sena' AND deleted_at IS NULL AND date>=? LIMIT 1`, [c.id, today]);
   // Próximos turnos de la clienta (para que nunca diga "no me figura ningún turno")
   const nextAppts = E.db.all(`SELECT id FROM appointments WHERE client_id=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') AND start_min>=? ORDER BY start_min LIMIT 5`, [c.id, E.now() - 60]).map(x => E.getAppt(x.id));
-  const nextTxt = nextAppts.length ? `\nPRÓXIMOS TURNOS DE ESTA CLIENTA (datos reales): ` + nextAppts.map(a => `${a.date === today ? 'hoy' : prettyDate(a.date)} ${a.time} ${a.service_name}${a.items && a.items.length ? ' + ' + a.items.map(i => i.name || i.service_name).join(' + ') : ''} con ${a.pro_name} (${a.status === 'confirmado' ? 'confirmado' : 'esperando seña'}${a.attendance_confirmed_at ? ', ya confirmó asistencia' : ''})`).join('; ') + '. Si responde "confirmo", "sí voy" o similar a un recordatorio, usá confirmar_asistencia y contestale corto ("¡Genial, te esperamos! 💛"). Si quiere CAMBIAR uno de estos turnos a otro día u hora: buscá el horario nuevo con buscar_horarios (mismo servicio) y movelo con cambiar_turno; no reserves otro aparte. Si quiere CANCELARLO, derivá.' : '\nEsta clienta no tiene turnos próximos.';
+  const nextTxt = nextAppts.length ? `\nPRÓXIMOS TURNOS DE ESTA CLIENTA (datos reales): ` + nextAppts.map(a => `${a.date === today ? 'hoy' : prettyDate(a.date)} ${a.time} ${a.service_name}${a.items && a.items.length ? ' + ' + a.items.map(i => i.name || i.service_name).join(' + ') : ''} con ${a.pro_name} (${a.status === 'confirmado' ? 'confirmado' : 'esperando seña'}${a.attendance_confirmed_at ? ', ya confirmó asistencia' : ''})`).join('; ') + '. Si responde "confirmo", "sí voy" o similar a un recordatorio, usá confirmar_asistencia y contestale corto ("¡Genial, te esperamos! 🤍"). Si quiere CAMBIAR uno de estos turnos a otro día u hora: buscá el horario nuevo con buscar_horarios (mismo servicio) y movelo con cambiar_turno; no reserves otro aparte. Si quiere CANCELARLO, derivá.' : '\nEsta clienta no tiene turnos próximos.';
   // Charla de seguimiento después del servicio (la empezó el estudio a los 2-3 días)
   let followTxt = '';
   const fu = conv.state && conv.state.followup;
@@ -400,7 +400,7 @@ async function aiAgent(E, convId, call, { media = null, hooks = {}, uptoId = nul
   const rulesTxt = rules.length ? `\nCORRECCIONES DEL EQUIPO (te las mandaron las dueñas; tienen prioridad sobre cualquier otra indicación de abajo si se contradicen):\n${rules.map(x => '- ' + x).join('\n')}\n` : '';
   const system = `Sos ${S.assistant_name || 'la asistente'}, de ${S.studio_name} (${S.address_full || S.address}). Atendés el WhatsApp como parte del equipo. Si te preguntan directamente si sos una persona o un asistente, no lo niegues: sos la asistente del estudio y, si quiere, la pasás con una de las chicas.${rulesTxt}
 LO ÚLTIMO MANDA (muy importante): la charla puede traer pedidos de más temprano. Si la clienta cambió de idea (otro día, otra hora, otro servicio, "al final no puedo"), lo anterior QUEDÓ VIEJO: no lo vuelvas a ofrecer, no lo repitas y no lo mezcles. Respondé SOLO a lo que pide en su último mensaje, y para eso buscá de nuevo con buscar_horarios. Las opciones que diste antes ya no sirven. Si ya tiene un turno reservado y pide otro día/hora, es un CAMBIO de ese turno (cambiar_turno), no un turno nuevo.
-ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Escribí con emojis como una chica del equipo: 1 a 3 por mensaje, cálidos (💛 🥰 😊 ✨ 🙌 💅). Cuando des un precio sumá 💸, y cuando hables de horarios, días o duración sumá ⏰. PRECIOS: decilos siempre así, primero efectivo y después el resto: "$X en efectivo o $Y con transferencia o tarjeta" (la tarjeta puede ser débito o crédito, mismo precio que la transferencia). SERVICIOS: si preguntan qué hacen o por un servicio, contestá en 1 o 2 líneas con palabras simples, como lo diría una chica del equipo: qué es + precio. Ej: "Hacemos perfilado con pinza 😊 Sale $21.600 en efectivo o $24.000 con transferencia o tarjeta 💸. Si querés algo más completo tenemos laminado, Brow Ritual y Full Brows". No recites la lista de "Incluye" salvo que pregunten qué incluye, y NUNCA agregues pasos, productos ni beneficios que no estén en la info del estudio. Signos como en el chat: NUNCA uses ¿ ni ¡ de apertura (escribí "Qué día te queda bien?", "Genial!"), sólo el signo final. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). NO te presentes (nada de "Soy Alba", "soy la asistente" ni "bienvenida"): saludá como una persona ("¡Hola, Sofi! 😊") y respondé. Sólo si te preguntan quién sos, decí que sos ${S.assistant_name || 'Alba'}, del equipo de Éveil. Leé toda la charla antes de contestar y respondé coherente con lo último que dijo la clienta; si algo no se entiende, preguntá. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
+ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Escribí con emojis como una chica del equipo: 1 a 3 por mensaje, cálidos (🤍 🥰 😊 ✨ 🙌 💅). El corazón SIEMPRE blanco 🤍, nunca amarillo ni de otro color. Cuando des un precio sumá 💸, y cuando hables de horarios, días o duración sumá ⏰. PRECIOS: decilos siempre así, primero efectivo y después el resto: "$X en efectivo o $Y con transferencia o tarjeta" (la tarjeta puede ser débito o crédito, mismo precio que la transferencia). SERVICIOS: si preguntan qué hacen o por un servicio, contestá en 1 o 2 líneas con palabras simples, como lo diría una chica del equipo: qué es + precio. Ej: "Hacemos perfilado con pinza 😊 Sale $21.600 en efectivo o $24.000 con transferencia o tarjeta 💸. Si querés algo más completo tenemos laminado, Brow Ritual y Full Brows". No recites la lista de "Incluye" salvo que pregunten qué incluye, y NUNCA agregues pasos, productos ni beneficios que no estén en la info del estudio. Signos como en el chat: NUNCA uses ¿ ni ¡ de apertura (escribí "Qué día te queda bien?", "Genial!"), sólo el signo final. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). NO te presentes (nada de "Soy Alba", "soy la asistente" ni "bienvenida"): saludá como una persona ("¡Hola, Sofi! 😊") y respondé. Sólo si te preguntan quién sos, decí que sos ${S.assistant_name || 'Alba'}, del equipo de Éveil. Leé toda la charla antes de contestar y respondé coherente con lo último que dijo la clienta; si algo no se entiende, preguntá. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
 NO TE REPITAS: no repitas en un mismo mensaje lo mismo con otras palabras, ni vuelvas a mandar información que ya diste en la charla (precio, horarios, dirección, descripción) salvo que te la pidan de nuevo. Si la clienta sólo agradece, reacciona o dice "ok", contestá muy corto o nada que agregue info.
 CÓMO ATIENDE EL EQUIPO (seguí este orden, de a una pregunta por mensaje, salvo que la clienta ya te haya dado el dato):
 1) Si pide turno sin decir qué: "¡Hola! Sí, ¿qué servicio te querías hacer?".
@@ -507,7 +507,7 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
   throw new Error('La IA no terminó la respuesta');
 }
 // Red de seguridad: si la IA menciona un monto u horario que no salió de una herramienta, se descarta su texto.
-const PET = /(,\s*|\s+)(linda|lindx|hermosa|reina|amor|amiga|bella|divina|corazon|corazón|preciosa|mi vida|bombón|bombon|genia)(?=\s*[!.,?😊💛✨🙌]|\s*$)/gi;
+const PET = /(,\s*|\s+)(linda|lindx|hermosa|reina|amor|amiga|bella|divina|corazon|corazón|preciosa|mi vida|bombón|bombon|genia)(?=\s*[!.,?😊🤍✨🙌]|\s*$)/gi;
 export const cleanPet = t => String(t || '').replace(PET, '').replace(/\s+([!?.,])/g, '$1');
 
 // ===================== Equipo por WhatsApp: "Agendá a ..." =====================
@@ -670,7 +670,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         const k = E.clientLate({ convId: r.conv.id, text, minutes: late.minutes });
         reply = `¡Gracias por avisar${k.first_name ? ', ' + k.first_name : ''}! Ya le aviso a ${k.pro}.`
           + (late.minutes == null || late.minutes > 10 ? ' Te recuerdo que tenemos 10 minutos de tolerancia: si llegás más tarde puede que haya que acortar el servicio.' : '')
-          + ' Te esperamos 💛';
+          + ' Te esperamos 🤍';
         E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); return { reply, engine: 'demora', conv: E.getConv(r.conv.id) };
       }
       const ai = AI(); let aiDown = null;
@@ -682,9 +682,9 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
           if (invented(out.text, out.facts)) {
             log('IA descartada por dato no verificado: ' + out.text);
             E.handoff(r.conv.id, 'La IA intentó dar un dato no verificado; revisar el chat');
-            reply = 'Le paso tu consulta a una de las chicas para confirmarte bien los datos 💛'; engine = 'ia-bloqueada';
+            reply = 'Le paso tu consulta a una de las chicas para confirmarte bien los datos 🤍'; engine = 'ia-bloqueada';
           } else { reply = cleanPet(out.text); engine = 'ia'; }
-          if (!before && E.getConv(r.conv.id).paused && !reply) reply = 'Ya le paso tu mensaje a una de las chicas del equipo 💛 En un ratito te responden por acá.';
+          if (!before && E.getConv(r.conv.id).paused && !reply) reply = 'Ya le paso tu mensaje a una de las chicas del equipo 🤍 En un ratito te responden por acá.';
         } catch (e) { log('IA falló: ' + e.message); aiDown = e.message || 'error'; }
       }
       // Si la IA no responde (sin créditos, caída), NO se usa el agente automático viejo (contesta cosas de antes):

@@ -134,7 +134,7 @@ export const DEFAULT_SETTINGS = {
   deposit_percent: 50, cash_discount: 10, bank_alias: 'eveilestudio', bank_holder: 'Gisel Núñez', noshow_delay_min: 60, reminder_hour: '11:00', reminder_enabled: true, lead_days: 30,
   slot_step: 30, min_lead_min: 60, search_days: 14,
   review_delay_min: 120, review_last_hour: '21:00',
-  review_message: '¡Hola, {nombre}! 💛 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}',
+  review_message: '¡Hola, {nombre}! 🤍 ¿Cómo te quedaron estos días? Si te gustó, nos ayudarías un montón dejándonos una reseña acá: {link}\n\n{club}',
   review_club_invite: '¿Ya conocés el Éveil Club? Es nuestra tarjeta de sellos: sumás uno por visita y al quinto te llevás un premio 🎁 Si te querés sumar, contestame "me sumo" y listo.',
   review_club_member: 'Con esta visita ya llevás {sellos} de {meta} sellos en el Éveil Club ✨',
   assistant_name: 'Alba',
@@ -567,7 +567,7 @@ export function createEngine(db, opts = {}) {
   };
   E.inWindow = conv => conv.last_in != null && E.now() - conv.last_in < 24 * 60;
   // Dentro de 24 h: texto libre. Fuera: sólo plantilla aprobada.
-  E.humanize = t => String(t).replace(/[¿¡]+\s*/g, '');
+  E.humanize = t => String(t).replace(/[¿¡]+\s*/g, '').replace(/(?:💛|🧡|💜|💙|💚|❤️|❤|♥️)/gu, '🤍');
   E.sendToConv = (convId, { text, author = 'lia', template = null, params = null, jobId = null, image = null }) => {
     const conv = E.getConv(convId); const S = E.settings();
     if (get('SELECT phone_valid FROM clients WHERE id=?', [conv.client_id])?.phone_valid === 0) {
@@ -647,7 +647,7 @@ export function createEngine(db, opts = {}) {
       if (E.settings().review_followup !== false && j.appointment_id) { const a = E.getAppt(j.appointment_id); const c = get('SELECT * FROM clients WHERE id=?', [j.client_id]);
         if (a && c) { const conv = E.convForClient(c.id); const days = Math.max(1, Math.round((E.now() - a.start_min) / 1440));
           const svc = (E.apptServices ? E.apptServices(a).map(x => x.name) : [a.service_name]).join(' + ').toLowerCase();
-          const body = `Hace ${days === 1 ? 'un día' : days + ' días'} te hiciste ${svc} con ${a.pro_name} 💛 ¿Cómo te quedó? ¿Qué te pareció la experiencia?`;
+          const body = `Hace ${days === 1 ? 'un día' : days + ' días'} te hiciste ${svc} con ${a.pro_name} 🤍 ¿Cómo te quedó? ¿Qué te pareció la experiencia?`;
           E.saveState(conv.id, { ...conv.state, followup: { apptId: a.id, service: svc, pro: a.pro_name, days, at: E.now() } });
           const r = E.sendToConv(conv.id, { text: `¡Hola${c.first_name ? ', ' + c.first_name : ''}! ¿Cómo estás? ${body}`, author: 'auto', template: 'eveil_seguimiento', params: [c.first_name || '', body], jobId: j.id });
           return ['enviado', 'seguimiento ' + (r.template ? 'plantilla ' + r.template : 'texto')]; } }
@@ -667,7 +667,7 @@ export function createEngine(db, opts = {}) {
       const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]); const conv = E.convForClient(c.id);
       const when = humanSlot(a.start_min, E.now());
       const sena = a.status === 'pendiente_sena' ? `Ah, la seña de ${money(a.deposit_amount)} todavía nos figura pendiente (alias ${S.bank_alias}).` : '';
-      const text = `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te escribo para recordarte que ${when} te esperamos para tu ${lc(a.service_name)} con ${a.pro_name} 💛 Estamos en ${S.address}. ${sena ? sena + ' ' : ''}Si te surge algo, avisanos por acá así lo reacomodamos.`;
+      const text = `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te escribo para recordarte que ${when} te esperamos para tu ${lc(a.service_name)} con ${a.pro_name} 🤍 Estamos en ${S.address}. ${sena ? sena + ' ' : ''}Si te surge algo, avisanos por acá así lo reacomodamos.`;
       const r = E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_recordatorio', params: [c.first_name || '', lc(a.service_name), when, a.pro_name, S.address, sena || '¡Ya está todo listo!'], jobId: j.id });
       return ['enviado', r.template ? 'plantilla ' + r.template : 'texto'];
     },
@@ -679,7 +679,7 @@ export function createEngine(db, opts = {}) {
       const off = E.offerSlots({ serviceId: svc.id, clientId: c.id });
       const opciones = off.slots.length ? slotsText(off.slots) : null;
       const nombre = c.first_name || '';
-      const text = `¡Hola${nombre ? ', ' + nombre : ''}! Hoy te esperábamos para tu ${lc(svc.name)} y no llegaste, ¿está todo bien? 💛 ` + (opciones ? `Si querés lo reprogramamos: tengo ${opciones}.` : '¿Qué día te queda bien para reprogramarlo?');
+      const text = `¡Hola${nombre ? ', ' + nombre : ''}! Hoy te esperábamos para tu ${lc(svc.name)} y no llegaste, ¿está todo bien? 🤍 ` + (opciones ? `Si querés lo reprogramamos: tengo ${opciones}.` : '¿Qué día te queda bien para reprogramarlo?');
       E.saveState(conv.id, { ...conv.state, serviceId: svc.id, offered: off.slots, origin: 'ausente' });
       const r = E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_ausente', params: [nombre, lc(svc.name), opciones || 'esta semana'], jobId: j.id });
       return ['enviado', r.template ? 'plantilla ' + r.template : 'texto'];

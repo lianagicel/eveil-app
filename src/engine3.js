@@ -140,7 +140,7 @@ export function extend3(E) {
   };
   E.extraHandlers.consulta3 = j => { const why = followCheck(j); if (why) return ['omitido', why];
     const conv = E.getConv(j.conversation_id); const c = get('SELECT * FROM clients WHERE id=?', [j.client_id]); const svc = conv.state.serviceId && E.getService(conv.state.serviceId); if (!svc) return ['omitido', 'sin servicio'];
-    const text = `Hola${c.first_name ? ', ' + c.first_name : ''}. Te escribo por última vez por lo de ${lc(svc.name)}, para no molestarte. Cuando quieras coordinar, escribime por acá y te busco un lugar 💛`;
+    const text = `Hola${c.first_name ? ', ' + c.first_name : ''}. Te escribo por última vez por lo de ${lc(svc.name)}, para no molestarte. Cuando quieras coordinar, escribime por acá y te busco un lugar 🤍`;
     const r = E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_consulta3', params: [c.first_name || '', lc(svc.name)], jobId: j.id }); return [r.ok ? 'enviado' : 'omitido', 'seguimiento 3 (último)'];
   };
 
@@ -163,7 +163,7 @@ export function extend3(E) {
     const pros = [...new Set(multi.map(x => x.pro_name))].join(' y ');
     const sena = a.status === 'pendiente_sena' ? `La seña de ${money(Math.max(0, a.deposit_amount - a.paid))} todavía nos figura pendiente (alias *${st.bank_alias}*, a nombre de ${st.bank_holder}).` : '';
     const link = `${st.public_url}/c/${a.token || ''}`;
-    const text = `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te recuerdo tu turno ${when} para ${svcs} con ${pros} 💛\n📍 ${st.address_full}.\n${prep ? prep + '\n' : ''}${sena ? sena + '\n' : ''}Abonando en efectivo tenés ${st.cash_discount}% de descuento.\n¿Me confirmás que venís? Podés hacerlo acá: ${link}`;
+    const text = `¡Hola${c.first_name ? ', ' + c.first_name : ''}! Te recuerdo tu turno ${when} para ${svcs} con ${pros} 🤍\n📍 ${st.address_full}.\n${prep ? prep + '\n' : ''}${sena ? sena + '\n' : ''}Abonando en efectivo tenés ${st.cash_discount}% de descuento.\n¿Me confirmás que venís? Podés hacerlo acá: ${link}`;
     const r = E.sendToConv(conv.id, { text, author: 'auto', template: 'eveil_recordatorio', params: [c.first_name || '', when, svcs, pros, st.address_full, [prep, sena].filter(Boolean).join(' ') || '¡Te esperamos!', String(st.cash_discount), link], jobId: j.id });
     return ['enviado', r.template ? 'plantilla ' + r.template : 'texto'];
   };
@@ -192,7 +192,7 @@ export function extend3(E) {
     let code = giftCode(); while (get('SELECT 1 FROM giftcards WHERE code=?', [code])) code = giftCode();
     run('UPDATE giftcards SET status=?, code=?, order_id=?, client_id=?, activated_at=?, expires=? WHERE id=?', ['activa', code, o.order.id, c.id, E.now(), addDays(absDate(E.now()), S().giftcard_valid_days), id]);
     const conv = E.convForClient(c.id);
-    E.sendToConv(conv.id, { author: 'auto', text: `¡Gracias por tu compra, ${c.first_name || ''}! 🎁 Tu gift card de Éveil${g.recipient ? ' para ' + g.recipient : ''} ya está activa. Código: *${code}* (${money(g.amount)}, vence el ${fmtDate(addDays(absDate(E.now()), S().giftcard_valid_days))}). Para usarla, reservá y mostrá el código el día del turno 💛` });
+    E.sendToConv(conv.id, { author: 'auto', text: `¡Gracias por tu compra, ${c.first_name || ''}! 🎁 Tu gift card de Éveil${g.recipient ? ' para ' + g.recipient : ''} ya está activa. Código: *${code}* (${money(g.amount)}, vence el ${fmtDate(addDays(absDate(E.now()), S().giftcard_valid_days))}). Para usarla, reservá y mostrá el código el día del turno 🤍` });
     return { ok: true, code };
   });
   E.listGiftcards = () => all('SELECT g.*, p.name FROM giftcards g LEFT JOIN products p ON p.id=g.product_id ORDER BY g.id DESC').map(g => ({ ...g, created: fmtDate(absDate(g.created_at)), expires_f: g.expires ? fmtDate(g.expires) : '' }));

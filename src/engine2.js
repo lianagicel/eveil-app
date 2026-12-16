@@ -15,7 +15,7 @@ function subtract(iv, b) { const o = []; for (const [s, e] of iv) { if (b[1] <= 
 export const SETTINGS2 = {
   branch: 'Palermo Hollywood', address_full: 'Av. Dorrego 1711, Palermo Hollywood, timbre 61 + campanita', whatsapp_display: '11-6615-2770',
   novedad: '10% de descuento abonando en efectivo', novedad_active: true, terms_active: true, terms_text: TERMS, terms_button: 'Acepto los Términos',
-  final_text: '¡Listo! Tu turno quedó reservado. Para confirmarlo, transferí la seña al alias *eveilestudio* (a nombre de Gisel Núñez) y subí el comprobante. Te esperamos 💛',
+  final_text: '¡Listo! Tu turno quedó reservado. Para confirmarlo, transferí la seña al alias *eveilestudio* (a nombre de Gisel Núñez) y subí el comprobante. Te esperamos 🤍',
   banner_main: '', banner_secondary: '', public_url: 'https://turnos.eveilestudio.ar', admin_email: '', map_url: 'https://maps.google.com/?q=Av.+Dorrego+1711,+Palermo,+CABA',
   sena_required: true, sena_full_enabled: false, sena_full_discount: 0, sena_pay_in_store: false, sena_complete_online: false, sena_notice_days: 7,
   sena_autocancel: true, sena_autocancel_hours: 48, sena_short_window_min: 0, sena_web_minutes: 60, sena_grace_min: 30, cancel_min_hours: 48, confirm_link_until_min: 60,
@@ -693,10 +693,10 @@ export function extend(E) {
     const c = get('SELECT first_name FROM clients WHERE id=?', [clientId]) || {}; const n = c.first_name ? ', ' + c.first_name.split(' ')[0] : '';
     const last = get(`SELECT s.name FROM appointments a JOIN services s ON s.id=a.service_id WHERE a.client_id=? AND a.status='realizado' ORDER BY a.start_min DESC LIMIT 1`, [clientId]);
     const salud = /\bopera|operacion|cirug|internad|internac|reposo|recuper/.test(norm(note));
-    if (purpose === 'como_esta') return salud ? `¡Hola${n}! ¿Cómo estás? Te escribo de Éveil porque nos quedamos pensando en vos 💛 ¿Cómo va la recuperación? Esperamos que todo haya salido muy bien.` : `¡Hola${n}! ¿Cómo estás? Te escribo de Éveil para saber cómo te fue y si quedaste contenta 💛`;
+    if (purpose === 'como_esta') return salud ? `¡Hola${n}! ¿Cómo estás? Te escribo de Éveil porque nos quedamos pensando en vos 🤍 ¿Cómo va la recuperación? Esperamos que todo haya salido muy bien.` : `¡Hola${n}! ¿Cómo estás? Te escribo de Éveil para saber cómo te fue y si quedaste contenta 🤍`;
     if (purpose === 'volver') return `¡Hola${n}! ¿Cómo andás? ${salud ? 'Ojalá ya estés recuperada del todo. ' : ''}Si tenés ganas de volver a mimarte${last ? ' con tu ' + lc(last.name) : ''}, contame qué día te queda cómodo y te busco un lugar ✨`;
     if (purpose === 'retiro') return `¡Hola${n}! Te escribo de Éveil para recordarte lo que habíamos hablado${last ? ' de tu ' + lc(last.name) : ''}. ¿Te reservo un horario? Decime qué día te queda bien.`;
-    return `¡Hola${n}! Te escribo de Éveil 💛 `;
+    return `¡Hola${n}! Te escribo de Éveil 🤍 `;
   };
   E.listFollowups = ({ clientId = null, status = null } = {}) => all(`SELECT f.*, c.first_name, c.last_name, c.phone, c.phone_valid, c.followup_optin FROM followups f JOIN clients c ON c.id=f.client_id
       WHERE (? IS NULL OR f.client_id=?) AND (? IS NULL OR f.status=?) ORDER BY CASE f.status WHEN 'programado' THEN 0 ELSE 1 END, f.due_date, f.id`, [clientId, clientId, status, status])

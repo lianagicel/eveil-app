@@ -120,7 +120,7 @@ EXPERIENCIA ÉVEIL
 // Mensajes automáticos (texto de la turnera actual). channel: whatsapp | email; mode: manual | auto
 export const MESSAGES = {
   recordatorio_manual: { title: 'Recordatorio manual', channel: 'whatsapp', mode: 'manual', active: true,
-    text: '¡Hola, {$CLIENTE_NOMBRE}! Te recordamos tu turno {$TURNO_FECHA_DENTRO_DE}, {$TURNO_DIA}, a las {$TURNO_HORA} hs con {$AGENDA} 💛\n{$SERVICIOS}\n📍 {$TURNO_DIRECCION}\n{$TURNO_MAPA}\n{$INDICACIONES}\nAbonando en efectivo tenés {$DESCUENTO_EFECTIVO} de descuento.\nConfirmá acá que venís: {$URL_CONFIRMA_ASIST}\n¡Te esperamos!' },
+    text: '¡Hola, {$CLIENTE_NOMBRE}! Te recordamos tu turno {$TURNO_FECHA_DENTRO_DE}, {$TURNO_DIA}, a las {$TURNO_HORA} hs con {$AGENDA} 🤍\n{$SERVICIOS}\n📍 {$TURNO_DIRECCION}\n{$TURNO_MAPA}\n{$INDICACIONES}\nAbonando en efectivo tenés {$DESCUENTO_EFECTIVO} de descuento.\nConfirmá acá que venís: {$URL_CONFIRMA_ASIST}\n¡Te esperamos!' },
   turno_reservado: { title: 'Turno confirmado', channel: 'email', mode: 'auto', active: true, subject: 'Tu turno está confirmado · {$TURNO_DIA}, {$TURNO_HORA} hs',
     text: 'Hola, {$CLIENTE_NOMBRE}.\nTu turno está confirmado. Te esperamos.\n{$SERVICIOS}\n{$TURNO_DIA} · {$TURNO_HORA} hs · con {$AGENDA}\n{$TURNO_DIRECCION}\n{$TURNO_MAPA}\nEl día anterior te mandamos un recordatorio. Si necesitás cambiar el horario, avisanos con tiempo así le damos el lugar a otra clienta.\nVer mi turno: {$URL_CONFIRMA_ASIST}' },
   turno_reprogramado: { title: 'Turno reprogramado', channel: 'email', mode: 'auto', active: true, subject: 'Cambiamos tu turno · {$TURNO_DIA}, {$TURNO_HORA} hs',

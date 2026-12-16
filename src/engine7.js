@@ -134,7 +134,7 @@ export function extend7(E) {
     const who = [c.first_name, c.last_name].filter(Boolean).join(' ') || 'una clienta nueva';
     const svcTxt = svcs.map(x => x.name).join(' + '), when = humanSlot(start, now);
     for (const p of asked) { const pc = E.upsertClientByPhone(p.phone, {}); const pconv = E.convForClient(pc.id);
-      E.sendToConv(pconv.id, { text: `Hola ${p.name}! 💛 ${who} pide ${svcTxt} ${when}, fuera de tu agenda. Estás para tomarlo? Respondeme SI o NO`, author: 'auto', template: 'eveil_consulta_turno', params: [p.name, `${svcTxt} para ${who}`, when] }); }
+      E.sendToConv(pconv.id, { text: `Hola ${p.name}! 🤍 ${who} pide ${svcTxt} ${when}, fuera de tu agenda. Estás para tomarlo? Respondeme SI o NO`, author: 'auto', template: 'eveil_consulta_turno', params: [p.name, `${svcTxt} para ${who}`, when] }); }
     E.setAttention(convId, `⏳ Consultando a ${asked.map(x => x.name).join(' y ')} por ${when}`);
     return { ok: true, id, consultadas: asked.map(x => x.name), cuando: when };
   };
@@ -155,14 +155,14 @@ export function extend7(E) {
       const a = r.appointment; const fn = c.first_name ? ', ' + c.first_name : '';
       const sena = a.status === 'pendiente_sena' ? ` Para confirmarlo se abona la seña de $${Number(a.deposit_amount).toLocaleString('es-AR')} al alias *${S.bank_alias}* (a nombre de ${S.bank_holder}) y me mandás el comprobante por acá 💸` : '';
       E.sendToConv(req.conversation_id, { text: `Buenísimo${fn}! ${me.name} te puede tomar ${when} ⏰ Ya te lo dejé reservado ✨${sena}`, author: 'lia' });
-      for (const o of req.askedL) if (o.id !== me.id && !req.declinedL.includes(o.id)) { const oc = E.upsertClientByPhone(o.phone, {}); E.sendToConv(E.convForClient(oc.id).id, { text: `Ya lo tomó ${me.name}, gracias igual! 💛`, author: 'auto' }); }
+      for (const o of req.askedL) if (o.id !== me.id && !req.declinedL.includes(o.id)) { const oc = E.upsertClientByPhone(o.phone, {}); E.sendToConv(E.convForClient(oc.id).id, { text: `Ya lo tomó ${me.name}, gracias igual! 🤍`, author: 'auto' }); }
       return { pro: `Genial, te lo agendé ✅ ${when}${c.first_name ? ' con ' + c.first_name : ''}` };
     }
     const dec = [...req.declinedL, me.id]; db.run(`UPDATE staff_requests SET declined=?, updated_at=? WHERE id=?`, [JSON.stringify(dec), now, req.id]);
     if (req.askedL.every(a => dec.includes(a.id))) { db.run(`UPDATE staff_requests SET status='sin_lugar', updated_at=? WHERE id=?`, [now, req.id]); E.setAttention(req.conversation_id, null);
       const st = E.getConv(req.conversation_id).state || {}; E.saveState(req.conversation_id, { ...st, staffNo: { start: req.start_min, at: now } });
       E.sendToConv(req.conversation_id, { text: `Te cuento${c.first_name ? ', ' + c.first_name : ''}: ${when} las chicas no llegan 😕 Querés que te busque el horario más cercano?`, author: 'lia' }); }
-    return { pro: 'Dale, gracias! 💛' };
+    return { pro: 'Dale, gracias! 🤍' };
   };
 
   // Agenda del día para Alba: quién trabaja, de qué hora a qué hora y qué está ocupado (sin nombres de clientas)
