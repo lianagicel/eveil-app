@@ -626,7 +626,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (r.conv.paused && E.staffByPhone && E.staffByPhone(phone)) { E.resumeConv(r.conv.id); r.conv.paused = 0; } // al equipo siempre le contesta
       if (r.conv.paused) return { paused: true, reply: null };
       // Clienta bloqueada por el equipo: Alba no le toma turnos; contesta una sola vez algo neutro y deja el chat en pausa para el equipo
-      if (E.isBlocked && E.isBlocked(r.conv.client_id)) { const body = 'Hola! Por el momento no tenemos disponibilidad para tomarte turnos. Gracias por entender 💛';
+      if (E.isBlocked && E.isBlocked(r.conv.client_id)) { const body = 'Hola, cómo estás? Por el momento no tenemos disponibilidad para tomarte turnos. Gracias por escribirnos.';
         E.sendToConv(r.conv.id, { text: body, author: 'lia' }); E.handoff(r.conv.id, 'Clienta bloqueada: Alba no le toma turnos'); return { reply: body, engine: 'bloqueada' }; }
       // Cada mensaje tiene su respuesta, de a uno y en orden: si la clienta manda varios seguidos, Alba contesta el
       // primero y recién después arma la del siguiente, viendo lo que ya contestó (así no se repite ni se contradice).
