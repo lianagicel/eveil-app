@@ -72,3 +72,20 @@ test('a las 8:56 pide "para las 9": está libre pero es ya mismo → le pregunta
   const ask = E.askStaff({ convId: conv.id, serviceIds: [svc], start: slot.start }); assert.ok(ask.ok, JSON.stringify(ask));
   assert.ok(ask.consultadas.includes(slot.proName));
 });
+
+test('Mariano: "nueva prueba" borra la charla vieja y Alba no la lee más', async () => {
+  const E = mk(); const ph = '5491167198066'; let seen;
+  const ai = async ({ messages }) => { seen = JSON.stringify(messages); return { content: [{ type: 'text', text: 'Hola!' }] }; };
+  const lia = createLia(E, { ai });
+  await lia.handleInbound(ph, 'quiero kapping con Rocío el viernes a las 16');
+  const r = await lia.handleInbound(ph, 'nueva prueba'); assert.match(r.reply, /de cero/);
+  E.clock_.v += 1; await lia.handleInbound(ph, 'hola, quería saber precios de pestañas');
+  assert.ok(!/viernes a las 16/.test(seen), 'leyó la charla vieja'); assert.match(seen, /pestañas/);
+});
+
+test('con las dueñas, una pausa de más de 1 hora corta la práctica anterior', async () => {
+  const E = mk(); const ph = '5491167198066'; let seen;
+  const lia = createLia(E, { ai: async ({ messages }) => { seen = JSON.stringify(messages); return { content: [{ type: 'text', text: 'ok' }] }; } });
+  await lia.handleInbound(ph, 'quiero kapping el viernes a las 16'); E.clock_.v += 90;
+  await lia.handleInbound(ph, 'hola, precio de semi?'); assert.ok(!/viernes a las 16/.test(seen));
+});
