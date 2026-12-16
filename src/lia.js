@@ -456,9 +456,12 @@ DERIVAR (derivar_a_recepcion) es la última opción: sólo si pide hablar con un
 Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}${nextTxt}${reqTxt}${followTxt}${trainerTxt}${rules.length ? `\n\nRECORDÁ: estas CORRECCIONES DEL EQUIPO son obligatorias y pisan cualquier otra indicación:\n${rules.map(x => '- ' + x).join('\n')}` : ''}`;
   const msgs = [];
   // Sólo la charla reciente (últimas 8 h): una consulta de ayer no tiene que mezclarse con la de hoy
-  const recentFrom = E.now() - 8 * 60;
+  // Desde dónde lee la charla: últimas 8 h; si el equipo dijo "nueva prueba", desde ahí; con las dueñas, sólo la práctica actual (corta en una pausa de más de 1 h)
+  let recentFrom = E.now() - 8 * 60; const fromId = (E.getConv(convId).state || {}).historyFromId || 0;
+  if (E.isTrainer && E.isTrainer(E.getClient(E.getConv(convId).client_id).phone)) { const ms0 = E.messages(convId).filter(m => m.created_at >= recentFrom && m.id > fromId);
+    for (let i = ms0.length - 1; i > 0; i--) if (ms0[i].created_at - ms0[i - 1].created_at > 60) { recentFrom = Math.max(recentFrom, ms0[i].created_at); break; } }
   // Sólo hasta el mensaje que se está contestando (los que llegaron después se contestan en su turno)
-  for (const m of E.messages(convId).filter(m => m.created_at >= recentFrom && (!uptoId || m.direction === 'out' || m.id <= uptoId)).slice(-16)) {
+  for (const m of E.messages(convId).filter(m => m.created_at >= recentFrom && m.id > fromId && (!uptoId || m.direction === 'out' || m.id <= uptoId)).slice(-16)) {
     const role = m.direction === 'in' ? 'user' : 'assistant';
     if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += '\n' + m.body; else msgs.push({ role, content: m.body });
   }
@@ -601,6 +604,9 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         if ((m = /^(?:correcci[oó]n|corregir|correg[ií]|regla|aprend[eé]|nueva regla)\s*[:\-]\s*([\s\S]{3,})$/i.exec(t))) {
           const rule = m[1].replace(/\s+/g, ' ').trim(); const L = list(); L.push(rule); E.setSetting('team_rules', L.join('\n'));
           return reply(`Anotado ✍️ Desde ahora: "${rule}"\nTengo ${L.length} corrección${L.length === 1 ? '' : 'es'}. Escribí "reglas" para verlas o "borrar regla ${L.length}" para sacarla.`); }
+        if (/^(nueva prueba|otra prueba|empezamos de (nuevo|cero)|de cero|reset|reinici(a|á|ar)|borr[aá] (la )?charla|olvid[aá] (todo|la charla))[.!\s]*$/i.test(t)) {
+          const c0 = E.convForClient(E.upsertClientByPhone(phone, {}).id); E.saveState(c0.id, { ...(E.getConv(c0.id).state || {}), historyFromId: (E.messages(c0.id).at(-1) || {}).id || 0, offered: [], pendingSlot: null, staffUntil: 0 });
+          return reply('Listo, arrancamos de cero 🤍 Escribime como si fueras una clienta nueva. Si en algo me equivoco, decime "no, así no…" y lo anoto.'); }
         if (/^(ver )?reglas$|^correcciones$/i.test(t)) { const L = list(); return reply(L.length ? 'Correcciones que tengo:\n' + L.map((x, i) => `${i + 1}. ${x}`).join('\n') : 'Todavía no tengo correcciones. Mandame "Corrección: ..." y la anoto.'); }
         if ((m = /^borrar regla\s+(\d+)$/i.exec(t))) { const L = list(); const i = Number(m[1]) - 1; if (!L[i]) return reply('No encontré esa regla. Escribí "reglas" para ver la lista.');
           const [x] = L.splice(i, 1); E.setSetting('team_rules', L.join('\n')); return reply(`Listo, saqué: "${x}"`); }

@@ -567,7 +567,7 @@ export function createEngine(db, opts = {}) {
   };
   E.inWindow = conv => conv.last_in != null && E.now() - conv.last_in < 24 * 60;
   // Dentro de 24 h: texto libre. Fuera: sólo plantilla aprobada.
-  E.humanize = t => String(t).replace(/[¿¡]+\s*/g, '').replace(/(?:💛|🧡|💜|💙|💚|❤️|❤|♥️)/gu, '🤍');
+  E.humanize = t => String(t).replace(/[¿¡]+\s*/g, '').replace(/(?:💛|🧡|💜|💙|💚|❤️|❤|♥️)/gu, '🤍').replace(/\*\*(.+?)\*\*/g, '*$1*');
   E.sendToConv = (convId, { text, author = 'lia', template = null, params = null, jobId = null, image = null }) => {
     const conv = E.getConv(convId); const S = E.settings();
     if (get('SELECT phone_valid FROM clients WHERE id=?', [conv.client_id])?.phone_valid === 0) {
