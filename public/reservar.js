@@ -20,6 +20,8 @@ window.Reserva = (function () {
   const totals = () => { const s = sel(); return { price: s.reduce((t, x) => t + x.price, 0), dur: s.reduce((t, x) => t + x.duration, 0) }; };
   const summary = () => { const s = sel(), t = totals(); return s.length ? `<div class="sum">${s.map(x => esc(x.name)).join(' + ')}<br><b>${money(t.price)}</b> · ${t.dur} min${R.pro ? ` · con <b>${esc(R.pro.name)}</b>` : ''}${R.date ? `<br>${WD[wd(R.date)]} ${fdate(R.date)}${R.time ? ' · ' + R.time + ' h' : ''}` : ''}</div>` : ''; };
   const nextBar = (label, fn, ok = true) => `<div class="bar"><button class="primary" ${ok ? '' : 'disabled'} onclick="${on(fn)}">${label}</button></div>`;
+  const nd = () => { try { return localStorage.getItem('ev_nd') === '1'; } catch (e) { return false; } };
+  const daysFor = async q => nd() ? [] : call('publicDays', q);
   const back = to => `<p><a href="#" onclick="${on(() => { R.step = to; draw(); })}">← Volver</a></p>`;
 
   async function draw() {
@@ -41,7 +43,7 @@ window.Reserva = (function () {
             <button class="ghost" style="margin-top:6px" onclick="${on(() => { R.cat = null; draw(); })}">Sumar algo de otra categoría</button></div>`, 1);
       }
     } else if (R.step === 2) {
-      html = frame(back(1) + `<h2>Elegí profesional</h2>` + (R.pros.length ? R.pros.map(p => `<div class="pro" onclick="${on(async () => { R.pro = p; R.days = await call('publicDays', { proId: p.id, serviceIds: R.svcs }); R.date = R.days[0]?.date || null; R.times = R.date ? await call('publicTimes', { proId: p.id, serviceIds: R.svcs, date: R.date }) : []; R.step = 3; draw(); })}">
+      html = frame(back(1) + `<h2>Elegí profesional</h2>` + (R.pros.length ? R.pros.map(p => `<div class="pro" onclick="${on(async () => { R.pro = p; R.days = await daysFor( { proId: p.id, serviceIds: R.svcs }); R.date = R.days[0]?.date || null; R.times = R.date ? await call('publicTimes', { proId: p.id, serviceIds: R.svcs, date: R.date }) : []; R.step = 3; draw(); })}">
         ${p.image ? `<img src="${p.image}" alt="">` : `<span class="av">${esc(p.name[0])}</span>`}<div><b>${esc(p.name)}</b><div class="small muted">${esc(p.branch || '')}</div>${p.portfolio && p.portfolio.length ? `<div class="pf">${p.portfolio.map(src => `<img src="${src}" alt="Trabajo de ${esc(p.name)}">`).join('')}</div>` : ''}${p.bio ? `<div class="small">${esc(p.bio)}</div>` : ''}</div></div>`).join('')
         : `<p>Ninguna profesional hace todos esos servicios juntos. Probá reservarlos por separado o escribinos por <a href="${esc(I.whatsapp_link)}">WhatsApp</a>.</p>`) + summary(), 2);
     } else if (R.step === 3) {
@@ -69,7 +71,7 @@ window.Reserva = (function () {
       const r = R.rep, go = sl => { Object.assign(R, { svcs: r.service_ids, pro: r.pro, date: sl.date, time: sl.time, form: { phone: r.phone, birthdate: r.birthdate, first_name: r.first_name, last_name: r.last_name, email: r.email } }); R.step = I.terms_active ? 5 : 'book'; if (R.step === 'book') book(); else draw(); };
       html = frame(`<p><a href="#" onclick="${on(() => { R.step = 'repeat'; draw(); })}">← Volver</a></p><h2>¡Hola${r.first_name ? ', ' + esc(r.first_name) : ''}!</h2><div class="sum"><b>${r.services.map(esc).join(' + ')}</b><br>con <b>${esc(r.pro.name)}</b>, como la última vez (${esc(r.last)})<br>${money(r.total)} (${money(r.cash_total)} en efectivo)</div>`
         + (r.slots.length ? `<h3>Próximos horarios</h3>${r.slots.map((sl, i) => `<div class="bar"><button class="${i ? '' : 'primary'}" onclick="${on(() => go(sl))}">${esc(sl.label.charAt(0).toUpperCase() + sl.label.slice(1))}</button></div>`).join('')}` : `<p>${esc(r.pro.name)} no tiene lugar en las próximas semanas.</p>`)
-        + `<p><a href="#" onclick="${on(async () => { Object.assign(R, { svcs: r.service_ids, pro: r.pro, form: { phone: r.phone, birthdate: r.birthdate, first_name: r.first_name, last_name: r.last_name, email: r.email } }); R.days = await call('publicDays', { proId: r.pro.id, serviceIds: r.service_ids }); R.date = null; R.time = null; R.step = 3; draw(); })}">Ver más días y horarios</a></p>`);
+        + `<p><a href="#" onclick="${on(async () => { Object.assign(R, { svcs: r.service_ids, pro: r.pro, form: { phone: r.phone, birthdate: r.birthdate, first_name: r.first_name, last_name: r.last_name, email: r.email } }); R.days = await daysFor( { proId: r.pro.id, serviceIds: r.service_ids }); R.date = null; R.time = null; R.step = 3; draw(); })}">Ver más días y horarios</a></p>`);
     } else if (R.step === 'pay') {
       const b = R.booking;
       html = frame(`<h2>${b.deposit ? '¡Ya casi! Te guardamos el horario' : '¡Tu turno está reservado!'}</h2><div class="sum"><b>${b.services.map(esc).join(' + ')}</b><br>${esc(b.day)} · ${b.time} h · con ${esc(b.pro)}<br>Total ${money(b.total)} <span class="small muted">(en efectivo ${money(b.cash_total)})</span></div>`
@@ -114,7 +116,7 @@ window.Reserva = (function () {
         ${a.status === 'pendiente_sena' && !a.receipt_pending ? `<h3>Seña pendiente: ${money(a.deposit)}</h3>${I.mp_enabled ? `<button class="primary mp" style="width:100%" onclick="${on(() => payMp(a.token))}">Pagar la seña con Mercado Pago</button><p class="small muted">O transferí:</p>` : ''}<p class="small muted">Alias</p><div class="alias">${esc(I.alias)}</div><p class="small">A nombre de <b>${esc(I.holder)}</b></p><label>Subí el comprobante<input id="f_rc" type="file" accept="image/*,application/pdf"></label><button class="primary" onclick="${on(() => upload(a.token))}">Enviar comprobante</button>` : ''}
         ${a.receipt_pending ? '<p class="small">Recibimos tu comprobante, lo estamos verificando 💛</p>' : ''}
         ${['pendiente_sena', 'confirmado'].includes(a.status) ? arrive(a.cal, a.first_visit) : ''}
-        ${a.can_change ? `<h3>¿Necesitás cambiarlo?</h3><button onclick="${on(async () => { R.re = { days: await call('publicDays', { proId: a.pro_id, serviceIds: a.service_ids }) }; R.re.date = R.re.days[0]?.date; R.re.times = R.re.date ? await call('publicTimes', { proId: a.pro_id, serviceIds: a.service_ids, date: R.re.date }) : []; R.step = 'reprog'; draw(); })}">Reprogramar</button>
+        ${a.can_change ? `<h3>¿Necesitás cambiarlo?</h3><button onclick="${on(async () => { R.re = { days: await daysFor( { proId: a.pro_id, serviceIds: a.service_ids }) }; R.re.date = R.re.days[0]?.date; R.re.times = R.re.date ? await call('publicTimes', { proId: a.pro_id, serviceIds: a.service_ids, date: R.re.date }) : []; R.step = 'reprog'; draw(); })}">Reprogramar</button>
           <button class="danger" onclick="${on(async () => { if (!R.sure) { R.sure = 1; toast('Tocá de nuevo "Cancelar turno" para confirmar.'); return; } const r = await call('publicCancel', a.token); if (r.ok) { R.appt = await call('publicAppt', a.token); draw(); } })}">Cancelar turno</button>`
           : `<p class="small muted">Los cambios y cancelaciones se hacen con ${I.cancel_min_hours} h de anticipación. Escribinos por <a href="${esc(I.whatsapp_link)}">WhatsApp</a>.</p>`}`);
     } else if (R.step === 'reprog') {
@@ -139,6 +141,8 @@ window.Reserva = (function () {
   const turnoLink = t => location.protocol === 'file:' || location.hash ? '#turno/' + t : '/turno/' + t;
   async function book() {
     const r = await call('publicBook', { proId: R.pro.id, serviceIds: R.svcs, date: R.date, time: R.time, ...R.form, accept: true });
+    // Clienta bloqueada por el estudio: no se le dice nada, simplemente no le aparecen horarios (y en esta compu/celular tampoco la próxima vez)
+    if (!r.ok && r.reason === 'NO_DISPONIBLE') { try { localStorage.setItem('ev_nd', '1'); } catch (e) {} R.days = []; R.times = []; R.date = null; R.time = null; R.step = 3; draw(); return; }
     if (!r.ok) { const M = { SLOT_TAKEN: 'Ese horario se acaba de ocupar. Elegí otro.', TELEFONO: 'Revisá el teléfono.', NOMBRE: 'Completá nombre y apellido.', TERMINOS: 'Tenés que aceptar las políticas.' }; toast(M[r.reason] || 'No se pudo reservar.'); if (r.reason === 'SLOT_TAKEN') { R.times = await call('publicTimes', { proId: R.pro.id, serviceIds: R.svcs, date: R.date }); R.time = null; R.step = 3; draw(); } return; }
     R.booking = r; R.step = r.deposit ? 'pay' : 'done'; draw();
   }
