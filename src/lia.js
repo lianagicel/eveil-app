@@ -99,12 +99,12 @@ export function makeTools(E, convId) {
           const exact = all.filter(x => x.start === want);
           const near = all.filter(x => x.start !== want).sort((a, b) => Math.abs(a.start - want) - Math.abs(b.start - want)).slice(0, 2).sort((a, b) => a.start - b.start);
           const offered = exact.length ? [exact[0]] : near;
-          setState({ serviceId: svc.id, proId: pro?.id || null, offered, thinking: false }); if (offered.length) E.markIntent(convId);
-          return { servicio: svc.name, hora_pedida: exact.length ? 'LIBRE: ofrecé/reservá la opción 1' : 'OCUPADA o fuera de horario: ofrecé las más cercanas', opciones: offered.map((x, i) => ({ opcion: i + 1, profesional: x.proName, cuando: E.slotLabel(x.start) })) }; } }
+          setState({ serviceId: svc.id, proId: pro?.id || null, offered, offeredAt: E.now(), thinking: false }); if (offered.length) E.markIntent(convId);
+          return { servicio: svc.name, hora_pedida: exact.length ? 'LIBRE: ofrecé/reservá la opción 1' : 'NO ESTÁ EN AGENDA: no le digas que no. Usá consultar_equipo con esa fecha y hora y decile "Dejame que lo consulto con las chicas y te confirmo 😊". Si consultar_equipo no encuentra a nadie, ofrecé estas opciones cercanas', opciones: offered.map((x, i) => ({ opcion: i + 1, profesional: x.proName, cuando: E.slotLabel(x.start) })) }; } }
       let r = E.offerSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, date: fecha, fromDate: desde, part: momento });
       let ese_dia_sin_lugar = false;
       if (!r.slots.length && fecha && r.reason !== 'PRO_CANT') { ese_dia_sin_lugar = true; r = E.offerSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, fromDate: fecha, part: momento }); }
-      setState({ serviceId: svc.id, proId: pro?.id || null, offered: r.slots, thinking: false });
+      setState({ serviceId: svc.id, proId: pro?.id || null, offered: r.slots, offeredAt: E.now(), thinking: false });
       if (r.slots.length) E.markIntent(convId);
       return { servicio: svc.name, motivo: r.reason, profesionales_que_lo_hacen: r.capable, ese_dia_sin_lugar,
         opciones: r.slots.map((s, i) => ({ opcion: i + 1, profesional: s.proName, cuando: E.slotLabel(s.start) })) };
@@ -112,6 +112,9 @@ export function makeTools(E, convId) {
     reservar(opcion, completo = false) {
       const st = conv().state; const slot = (st.offered || [])[Number(opcion) - 1];
       if (!slot) return { ok: false, error: 'Esa opción no existe: primero buscá horarios' };
+      // Opciones viejas (de otra charla o de hace horas): hay que buscar de nuevo con lo que pide AHORA
+      if (completo && st.offeredAt && E.now() - st.offeredAt > 120) return { ok: false, error: 'OPCIONES_VIEJAS: esas opciones son de antes. Volvé a buscar con buscar_horarios según lo que la clienta pide AHORA.' };
+      if (slot.start < E.now()) return { ok: false, error: 'Ese horario ya pasó: buscá de nuevo' };
       const c = client();
       // La turnera pide nombre, apellido, mail y fecha de nacimiento: Alba los pide todos juntos antes de reservar
       if (!completo && (!c.first_name || !c.last_name)) { setState({ awaitingName: true, pendingSlot: slot }); return { ok: false, error: 'FALTA_NOMBRE_Y_APELLIDO' }; }
@@ -123,6 +126,26 @@ export function makeTools(E, convId) {
       if (c.email && E.queueEmail) { try { E.queueEmail('turno_reservado', r.appointment.id); E.scheduleEmailReminder && E.scheduleEmailReminder(r.appointment.id); } catch (e) {} }
       const a = r.appointment, S = E.settings();
       return { ok: true, estado: a.status, servicio: a.service_name, profesional: a.pro_name, cuando: E.slotLabel(a.start_min), sena: a.deposit_amount, sena_pagada: !!a.deposit_paid, alias: S.bank_alias, titular: S.bank_holder };
+    },
+    // Cambiar un turno ya reservado a una de las opciones nuevas (la clienta dijo que no puede y pidió otro día/hora)
+    cambiarTurno(opcion, turno = 1) {
+      const st = conv().state; const slot = (st.offered || [])[Number(opcion) - 1];
+      if (!slot) return { ok: false, error: 'Primero buscá el horario nuevo con buscar_horarios' };
+      if (st.offeredAt && E.now() - st.offeredAt > 120) return { ok: false, error: 'OPCIONES_VIEJAS: buscá de nuevo el horario que pide ahora' };
+      const list = E.db.all(`SELECT id FROM appointments WHERE client_id=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') AND start_min>=? ORDER BY start_min`, [conv().client_id, E.now()]);
+      const row = list[Math.max(0, Number(turno || 1) - 1)]; if (!row) return { ok: false, error: 'No tiene turnos próximos para cambiar: reservá uno nuevo con reservar' };
+      const a = E.getAppt(row.id); const S = E.settings();
+      const recien = a.created_at && E.now() - a.created_at < 12 * 60; // lo reservó hace poco: se cambia sin problema
+      if (!recien && a.start_min - E.now() < (S.cancel_min_hours || 48) * 60) return { ok: false, error: `FUERA_DE_PLAZO: faltan menos de ${S.cancel_min_hours || 48} h para el turno. Decile que lo consultás con el equipo y usá derivar_a_recepcion.` };
+      const svcIds = E.apptServices(a).map(x => x.service_id);
+      if (!svcIds.includes(slot.serviceId)) return { ok: false, error: 'La opción buscada es de otro servicio: buscá horarios del mismo servicio del turno' };
+      const dur = a.end_min - a.start_min;
+      if (E.servicesFit && !E.servicesFit({ serviceIds: svcIds, start: slot.start, end: slot.start + dur, clientId: a.client_id, excludeAppt: a.id })) return { ok: false, error: 'HORARIO_RECIEN_OCUPADO' };
+      const before = `${E.slotLabel(a.start_min)} con ${a.pro_name}`;
+      const r = E.editAppt({ id: a.id, start: slot.start, proId: slot.proId, by: (S.assistant_name || 'Alba') + ' (WhatsApp)', force: false });
+      if (!r.ok) return { ok: false, error: r.reason === 'SLOT_TAKEN' ? 'HORARIO_RECIEN_OCUPADO' : r.reason };
+      setState({ offered: [], pendingSlot: null, thinking: false }); E.clearIntent(convId);
+      return { ok: true, antes: before, ahora: `${E.slotLabel(r.appointment.start_min)} con ${r.appointment.pro_name}`, servicio: r.appointment.service_name, estado: r.appointment.status, sena_pagada: !!r.appointment.deposit_paid };
     },
     guardarNombre(first_name, last_name) { E.updateClient({ id: conv().client_id, first_name, last_name }); setState({ awaitingName: false }); return { ok: true }; },
     guardarDatos({ nombre, apellido, email, fecha_nacimiento, sin_mail }) { const up = { id: conv().client_id }; const err = [];
@@ -313,15 +336,19 @@ function localMedia(E, convId, media) {
 }
 
 // ---------- Agente con IA (modelo configurable en el servidor) ----------
+const TRAINER_TOOL = { name: 'guardar_correccion', description: 'Sólo con las dueñas: guarda una corrección o instrucción de cómo tenés que atender, para aplicarla siempre.', input_schema: { type: 'object', properties: { regla: { type: 'string', description: 'La regla, clara y general, en una oración' } }, required: ['regla'] } };
 const AI_TOOLS = [
   { name: 'consultar_catalogo', description: 'Precios y duración reales. Pasá el texto del servicio que nombró la clienta, o vacío para todo el catálogo.', input_schema: { type: 'object', properties: { texto: { type: 'string' } } } },
   { name: 'buscar_horarios', description: 'Horarios reales disponibles (hasta 2). Aplica las reglas del estudio. Usalo siempre antes de ofrecer horarios. Si pidió un horario puntual, pasá fecha y hora: te dice si ese horario exacto está libre. Nunca digas que un horario no está sin haberlo buscado así.', input_schema: { type: 'object', properties: { servicio_id: { type: 'integer' }, profesional: { type: 'string', description: 'Sólo si la clienta pidió una profesional' }, fecha: { type: 'string', description: 'YYYY-MM-DD si pidió un día puntual' }, momento: { type: 'string', enum: ['manana', 'tarde'] }, hora: { type: 'string', description: 'HH:MM si pidió un horario puntual (ej. "a las 16" → 16:00). Siempre con fecha.' } }, required: ['servicio_id'] } },
   { name: 'reservar', description: 'Reserva una de las opciones devueltas por buscar_horarios. Devuelve el estado real del turno.', input_schema: { type: 'object', properties: { opcion: { type: 'integer' } }, required: ['opcion'] } },
+  { name: 'consultar_equipo', description: 'La clienta pidió un horario puntual que NO está en la agenda (muy temprano, muy tarde, un día que no trabaja, etc.). Les escribe por WhatsApp a las profesionales que hacen ese servicio y están libres a esa hora para ver si alguna lo toma. Si una dice que sí, el sistema le reserva y le avisa a la clienta solo. Vos decile "Dejame que lo consulto con las chicas y te confirmo 😊".', input_schema: { type: 'object', properties: { servicio_id: { type: 'integer' }, fecha: { type: 'string', description: 'YYYY-MM-DD' }, hora: { type: 'string', description: 'HH:MM' }, profesional: { type: 'string', description: 'Sólo si pidió una en particular' } }, required: ['servicio_id', 'fecha', 'hora'] } },
+  { name: 'ver_agenda', description: 'La agenda real de un día: qué profesionales trabajan, en qué horario y qué horas tienen ocupadas (sin nombres). Para responder quién atiende, hasta qué hora, si hay mucho lugar, etc.', input_schema: { type: 'object', properties: { fecha: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['fecha'] } },
+  { name: 'cambiar_turno', description: 'Mueve un turno YA reservado de la clienta al horario nuevo que buscaste con buscar_horarios (mismo servicio). Usalo cuando dice que no puede ir y pide otro día u hora. No reserves uno nuevo encima: cambiá el que tiene.', input_schema: { type: 'object', properties: { opcion: { type: 'integer', description: 'opción de buscar_horarios' }, turno: { type: 'integer', description: '1 = su próximo turno, 2 = el siguiente (por defecto 1)' } }, required: ['opcion'] } },
   { name: 'guardar_datos', description: 'Guarda los datos de la clienta que pide la turnera: nombre, apellido, mail y fecha de nacimiento (los que te haya dado). Si dice que no tiene o no quiere dar mail, mandá sin_mail: true.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' }, email: { type: 'string' }, fecha_nacimiento: { type: 'string', description: 'como la escribió, ej 14/03/1995' }, sin_mail: { type: 'boolean' } } } },
   { name: 'info_estudio', description: 'Dirección, horario, seña, políticas, cuidados y preguntas frecuentes del estudio. Usalo antes de responder cualquier consulta sobre políticas o cuidados.', input_schema: { type: 'object', properties: {} } },
   { name: 'confirmar_asistencia', description: 'La clienta confirma que viene a su próximo turno (por ejemplo responde "confirmo" o "sí, voy" al recordatorio). Marca la asistencia confirmada de sus turnos de las próximas 48 h.', input_schema: { type: 'object', properties: {} } },
   { name: 'ver_ficha', description: 'Datos guardados de la clienta (nombre, etiquetas, Éveil Club).', input_schema: { type: 'object', properties: {} } },
-  { name: 'derivar_a_recepcion', description: 'Pasa el chat a una persona del equipo y pausa las respuestas automáticas. Usalo SÓLO si pide hablar con una persona, tiene un reclamo, quiere cancelar o cambiar un turno ya reservado, o pregunta algo de salud. NO lo uses para pedidos de turno, horarios, precios ni dudas de servicios: eso lo resolvés vos.', input_schema: { type: 'object', properties: { motivo: { type: 'string' } }, required: ['motivo'] } },
+  { name: 'derivar_a_recepcion', description: 'Pasa el chat a una persona del equipo y pausa las respuestas automáticas. Usalo SÓLO si pide hablar con una persona, tiene un reclamo, quiere cancelar un turno ya reservado, cambiar_turno te dijo FUERA_DE_PLAZO, o pregunta algo de salud. NO lo uses para pedidos de turno, horarios, precios ni dudas de servicios: eso lo resolvés vos.', input_schema: { type: 'object', properties: { motivo: { type: 'string' } }, required: ['motivo'] } },
   { name: 'reportar_reclamo', description: 'La clienta se queja o muestra un problema después de un servicio (también por foto). Pasa el chat a Liana, frena las respuestas automáticas y le avisa al momento.', input_schema: { type: 'object', properties: { motivo: { type: 'string', description: 'Qué pasó, en pocas palabras' }, gravedad: { type: 'string', enum: ['normal', 'alta'], description: 'alta si hay algo de salud (irritación, ardor, hinchazón, herida, reacción)' }, descripcion_foto: { type: 'string', description: 'Si mandó foto: qué se ve' } }, required: ['motivo', 'gravedad'] } },
   { name: 'ultima_visita', description: 'Qué se hizo la clienta la última vez (servicios, con quién, preferencias guardadas: forma, largo, color, si prefiere charlar, qué toma). Usalo si pide "lo mismo que la última vez" o para personalizar.', input_schema: { type: 'object', properties: {} } },
   { name: 'dar_de_baja', description: 'La clienta pidió no recibir más mensajes.', input_schema: { type: 'object', properties: {} } },
@@ -347,7 +374,7 @@ async function aiAgent(E, convId, call, { media = null, hooks = {}, uptoId = nul
   const pend = E.db.get(`SELECT id FROM appointments WHERE client_id=? AND status='pendiente_sena' AND deleted_at IS NULL AND date>=? LIMIT 1`, [c.id, today]);
   // Próximos turnos de la clienta (para que nunca diga "no me figura ningún turno")
   const nextAppts = E.db.all(`SELECT id FROM appointments WHERE client_id=? AND deleted_at IS NULL AND status IN ('pendiente_sena','confirmado') AND start_min>=? ORDER BY start_min LIMIT 5`, [c.id, E.now() - 60]).map(x => E.getAppt(x.id));
-  const nextTxt = nextAppts.length ? `\nPRÓXIMOS TURNOS DE ESTA CLIENTA (datos reales): ` + nextAppts.map(a => `${a.date === today ? 'hoy' : prettyDate(a.date)} ${a.time} ${a.service_name}${a.items && a.items.length ? ' + ' + a.items.map(i => i.name || i.service_name).join(' + ') : ''} con ${a.pro_name} (${a.status === 'confirmado' ? 'confirmado' : 'esperando seña'}${a.attendance_confirmed_at ? ', ya confirmó asistencia' : ''})`).join('; ') + '. Si responde "confirmo", "sí voy" o similar a un recordatorio, usá confirmar_asistencia y contestale corto ("¡Genial, te esperamos! 💛"). Si quiere cancelar o cambiar uno de estos turnos, derivá.' : '\nEsta clienta no tiene turnos próximos.';
+  const nextTxt = nextAppts.length ? `\nPRÓXIMOS TURNOS DE ESTA CLIENTA (datos reales): ` + nextAppts.map(a => `${a.date === today ? 'hoy' : prettyDate(a.date)} ${a.time} ${a.service_name}${a.items && a.items.length ? ' + ' + a.items.map(i => i.name || i.service_name).join(' + ') : ''} con ${a.pro_name} (${a.status === 'confirmado' ? 'confirmado' : 'esperando seña'}${a.attendance_confirmed_at ? ', ya confirmó asistencia' : ''})`).join('; ') + '. Si responde "confirmo", "sí voy" o similar a un recordatorio, usá confirmar_asistencia y contestale corto ("¡Genial, te esperamos! 💛"). Si quiere CAMBIAR uno de estos turnos a otro día u hora: buscá el horario nuevo con buscar_horarios (mismo servicio) y movelo con cambiar_turno; no reserves otro aparte. Si quiere CANCELARLO, derivá.' : '\nEsta clienta no tiene turnos próximos.';
   // Charla de seguimiento después del servicio (la empezó el estudio a los 2-3 días)
   let followTxt = '';
   const fu = conv.state && conv.state.followup;
@@ -366,8 +393,13 @@ async function aiAgent(E, convId, call, { media = null, hooks = {}, uptoId = nul
     pairs.push((q && q.body && q.body.length < 200 ? `Clienta: ${q.body}\nEquipo: ` : 'Equipo: ') + b); if (pairs.length >= 25) break; }
   const staffEx = pairs.length ? `\nASÍ ESCRIBE EL EQUIPO DE VERDAD (chats reales del WhatsApp del estudio). Imitá este tono, el largo de los mensajes, las palabras y los emojis que usan. No copies datos (nombres, horarios, precios) de estos ejemplos:\n${pairs.reverse().join('\n---\n')}\n` : '';
   const rules = String(S.team_rules || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const trainer = !!(E.isTrainer && E.isTrainer(c.phone)); const tname = trainer && E.staffByPhone ? (E.staffByPhone(c.phone)?.name || 'una de las dueñas') : '';
+  const trainerTxt = trainer ? `\n\nESTÁS HABLANDO CON ${tname.toUpperCase()}, DUEÑO/A DEL ESTUDIO, QUE TE ESTÁ ENTRENANDO. A veces se hace pasar por clienta para probarte: en ese caso respondé exactamente como a una clienta (podés reservar de verdad si lo pide). Cuando te CORRIGE o te dice cómo tenés que hacer algo ("no, así no", "eso está mal", "tenés que…", "siempre…", "nunca…", "decile…", "a las clientas…"), guardalo con guardar_correccion como una regla clara y general (ej: "Si piden un horario fuera de agenda, consultar con las chicas antes de decir que no") y respondé corto: "Anotado ✅" + la regla en una línea. Desde ese momento aplicala. No le pidas disculpas largas.` : '';
+  const openReq = E.db.get(`SELECT * FROM staff_requests WHERE conversation_id=? AND status='pendiente' ORDER BY id DESC LIMIT 1`, [convId]);
+  const reqTxt = openReq ? `\nCONSULTA EN CURSO: le preguntaste al equipo por ${E.slotLabel(openReq.start_min)}. Todavía no contestaron: si pregunta, decile que estás esperando la respuesta de las chicas y que le avisás apenas te digan. No lo des por confirmado.` : '';
   const rulesTxt = rules.length ? `\nCORRECCIONES DEL EQUIPO (te las mandaron las dueñas; tienen prioridad sobre cualquier otra indicación de abajo si se contradicen):\n${rules.map(x => '- ' + x).join('\n')}\n` : '';
   const system = `Sos ${S.assistant_name || 'la asistente'}, de ${S.studio_name} (${S.address_full || S.address}). Atendés el WhatsApp como parte del equipo. Si te preguntan directamente si sos una persona o un asistente, no lo niegues: sos la asistente del estudio y, si quiere, la pasás con una de las chicas.${rulesTxt}
+LO ÚLTIMO MANDA (muy importante): la charla puede traer pedidos de más temprano. Si la clienta cambió de idea (otro día, otra hora, otro servicio, "al final no puedo"), lo anterior QUEDÓ VIEJO: no lo vuelvas a ofrecer, no lo repitas y no lo mezcles. Respondé SOLO a lo que pide en su último mensaje, y para eso buscá de nuevo con buscar_horarios. Las opciones que diste antes ya no sirven. Si ya tiene un turno reservado y pide otro día/hora, es un CAMBIO de ese turno (cambiar_turno), no un turno nuevo.
 ESTILO (escribí como una chica del equipo por WhatsApp, no como un bot): natural, cálida y simple, como charla de WhatsApp. Voseo argentino. Mensajes CORTOS: 1 a 3 líneas. Escribí con emojis como una chica del equipo: 1 a 3 por mensaje, cálidos (💛 🥰 😊 ✨ 🙌 💅). Cuando des un precio sumá 💸, y cuando hables de horarios, días o duración sumá ⏰. PRECIOS: decilos siempre así, primero efectivo y después el resto: "$X en efectivo o $Y con transferencia o tarjeta" (la tarjeta puede ser débito o crédito, mismo precio que la transferencia). SERVICIOS: si preguntan qué hacen o por un servicio, contestá en 1 o 2 líneas con palabras simples, como lo diría una chica del equipo: qué es + precio. Ej: "Hacemos perfilado con pinza 😊 Sale $21.600 en efectivo o $24.000 con transferencia o tarjeta 💸. Si querés algo más completo tenemos laminado, Brow Ritual y Full Brows". No recites la lista de "Incluye" salvo que pregunten qué incluye, y NUNCA agregues pasos, productos ni beneficios que no estén en la info del estudio. Signos como en el chat: NUNCA uses ¿ ni ¡ de apertura (escribí "Qué día te queda bien?", "Genial!"), sólo el signo final. Usá su nombre de vez en cuando, no en todos los mensajes. Sin listas, sin títulos, sin negritas salvo el alias. Nada de frases de venta ni motivacionales ("realzá tu mirada", "regalate", "oferta única"). NUNCA uses apodos ni piropos ("linda", "hermosa", "reina", "amor", "bella", "divina", "corazón", "mi vida" ni parecidos). NO te presentes (nada de "Soy Alba", "soy la asistente" ni "bienvenida"): saludá como una persona ("¡Hola, Sofi! 😊") y respondé. Sólo si te preguntan quién sos, decí que sos ${S.assistant_name || 'Alba'}, del equipo de Éveil. Leé toda la charla antes de contestar y respondé coherente con lo último que dijo la clienta; si algo no se entiende, preguntá. Dirección siempre así: "📍 Av. Dorrego 1711, piso 6 A, Palermo Hollywood. Timbre 61 🔔".
 NO TE REPITAS: no repitas en un mismo mensaje lo mismo con otras palabras, ni vuelvas a mandar información que ya diste en la charla (precio, horarios, dirección, descripción) salvo que te la pidan de nuevo. Si la clienta sólo agradece, reacciona o dice "ok", contestá muy corto o nada que agregue info.
 CÓMO ATIENDE EL EQUIPO (seguí este orden, de a una pregunta por mensaje, salvo que la clienta ya te haya dado el dato):
@@ -413,10 +445,10 @@ COMPROBANTES: si manda una imagen que es un comprobante de pago, leé monto, des
 ${E.complaintPrompt ? E.complaintPrompt() : ''}
 LO MISMO QUE LA ÚLTIMA VEZ: si pide repetir, usá ultima_visita y buscá horarios de esos servicios con la misma profesional. Si la ficha tiene preferencias (color, forma, si prefiere charlar), usalas con naturalidad sin decir que están anotadas.
 DEMORAS: si avisa que llega tarde, agradecé y decile que le avisás a la profesional (el sistema ya lo registra).
-HORARIOS: si pide un horario puntual (ej. "10:30", "de 10:30 a 10:45", "a la mañana temprano"), buscá con buscar_horarios ese día. Si ese horario exacto no está, NO derives: ofrecé los dos horarios reales más cercanos ("A las 10:30 no me queda, tengo 10:00 o 11:15, ¿te sirve alguno?"). Si ese día no hay nada, ofrecé el día más cercano con lugar. Si no está claro el servicio, preguntá cuál antes de buscar.
+HORARIOS: si pide un horario puntual (ej. "a las 19", "10:30"), buscá con buscar_horarios ese día y esa hora. Si está, reservalo. Si NO está en la agenda (muy temprano, muy tarde, un día que la profesional no trabaja), NO le digas que no: usá consultar_equipo y decile "Dejame que lo consulto con las chicas y te confirmo 😊". El sistema le avisa solo cuando una conteste. Sólo si consultar_equipo no encuentra a nadie (SIN_CANDIDATAS o SIN_PUESTO), ofrecé los dos horarios reales más cercanos. Si pregunta en general (sin hora puntual), ofrecé lo que hay en la agenda. Si ese día no hay nada, ofrecé el día más cercano con lugar. Si no está claro el servicio, preguntá cuál antes de buscar.
 ASESORAMIENTO: si pregunta qué le conviene hacerse (uñas comidas, cortas, quebradizas, etc.), primero buscá en info_estudio y buscar_biblioteca y seguí esas indicaciones al pie de la letra. Si no está claro o depende de cómo tiene las uñas, pedile una foto antes de recomendar. Nunca recomiendes un servicio por intuición.
-DERIVAR (derivar_a_recepcion) es la última opción: sólo si pide hablar con una persona, tiene un reclamo, quiere cancelar o cambiar un turno ya reservado, o pregunta algo de salud. Nunca derives un pedido de turno, horario o precio.${staffEx}
-Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}${nextTxt}${followTxt}`;
+DERIVAR (derivar_a_recepcion) es la última opción: sólo si pide hablar con una persona, tiene un reclamo, quiere cancelar un turno ya reservado, o pregunta algo de salud. Cambiar un turno lo hacés vos con cambiar_turno. Nunca derives un pedido de turno, horario o precio.${staffEx}
+Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name + ' ' + (c.last_name || '') : 'nombre no guardado'}.${pend ? ' Tiene un turno pendiente de seña.' : ''}${nextTxt}${reqTxt}${followTxt}${trainerTxt}${rules.length ? `\n\nRECORDÁ: estas CORRECCIONES DEL EQUIPO son obligatorias y pisan cualquier otra indicación:\n${rules.map(x => '- ' + x).join('\n')}` : ''}`;
   const msgs = [];
   // Sólo la charla reciente (últimas 8 h): una consulta de ayer no tiene que mezclarse con la de hoy
   const recentFrom = E.now() - 8 * 60;
@@ -431,7 +463,7 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
   }
   const facts = new Set(); // datos que la IA puede mencionar
   for (let i = 0; i < 6; i++) {
-    const res = await call({ system, messages: msgs, tools: AI_TOOLS });
+    const res = await call({ system, messages: msgs, tools: trainer ? AI_TOOLS.concat([TRAINER_TOOL]) : AI_TOOLS });
     msgs.push({ role: 'assistant', content: res.content });
     const uses = res.content.filter(b => b.type === 'tool_use');
     if (!uses.length) {
@@ -444,6 +476,12 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
       if (u.name === 'consultar_catalogo') out = T.catalogo(a.texto);
       else if (u.name === 'buscar_horarios') out = T.horarios({ servicio_id: a.servicio_id, profesional: a.profesional, fecha: a.fecha, momento: a.momento, hora: a.hora });
       else if (u.name === 'reservar') out = T.reservar(a.opcion, true);
+      else if (u.name === 'cambiar_turno') out = T.cambiarTurno(a.opcion, a.turno);
+      else if (u.name === 'consultar_equipo') { const hh = /^(\d{1,2})(?::(\d{2}))?/.exec(String(a.hora || '')); const svc = E.getService(a.servicio_id);
+        out = !svc || !hh || !a.fecha ? { error: 'Faltan servicio, fecha u hora' } : E.askStaff({ convId, serviceIds: [svc.id], start: toAbs(a.fecha, `${hh[1].padStart(2, '0')}:${hh[2] || '00'}`), proName: a.profesional || null }); }
+      else if (u.name === 'ver_agenda') out = a.fecha ? E.agendaView(a.fecha) : { error: 'Falta la fecha' };
+      else if (u.name === 'guardar_correccion') { const rule = String(a.regla || '').replace(/\s+/g, ' ').trim();
+        if (!trainer || rule.length < 4) out = { error: 'No disponible' }; else { const L = String(E.settings().team_rules || '').split('\n').map(x => x.trim()).filter(Boolean); L.push(rule); E.setSetting('team_rules', L.join('\n')); out = { ok: true, numero: L.length }; } }
       else if (u.name === 'guardar_nombre') out = T.guardarNombre(a.nombre, a.apellido);
       else if (u.name === 'guardar_datos') out = T.guardarDatos(a);
       else if (u.name === 'ver_ficha') out = T.ficha();
@@ -562,6 +600,11 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         if ((m = /^borrar regla\s+(\d+)$/i.exec(t))) { const L = list(); const i = Number(m[1]) - 1; if (!L[i]) return reply('No encontré esa regla. Escribí "reglas" para ver la lista.');
           const [x] = L.splice(i, 1); E.setSetting('team_rules', L.join('\n')); return reply(`Listo, saqué: "${x}"`); }
       }
+      // Respuesta de una profesional a "estás para un turno…?": SI → se agenda y se avisa a la clienta; NO → sigue con las demás
+      if (text && E.openStaffRequestFor) { const req = E.openStaffRequestFor(phone); const t = norm(String(text)).trim();
+        const yes = /^(si+|sí+|dale+|ok+|okey|de una|obvio|puedo|lo tomo|yo lo tomo|si puedo|sip|va|perfecto|listo)\b/.test(t), no = /^(no+|nop|no puedo|imposible|paso|no llego|no me da)\b/.test(t);
+        if (req && (yes || no)) { const r0 = E.recordInbound(phone, String(text), profile, waId); if (r0.duplicate) return { duplicate: true };
+          const out = E.answerStaffRequest(req, phone, yes); E.sendToConv(r0.conv.id, { text: out.pro, author: 'auto' }); return { reply: out.pro, engine: 'consulta-equipo' }; } }
       // Equipo: "Agendá a Sofi kapping mañana 20:30" → Alba lo carga y responde "Turno agendado ✅" (también fuera de horario)
       const who = E.staffByPhone && E.staffByPhone(phone);
       if (who && text) { const conv0 = E.convForClient(E.upsertClientByPhone(phone, {}).id);
@@ -582,6 +625,9 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (r.duplicate) return { duplicate: true };
       if (r.conv.paused && E.staffByPhone && E.staffByPhone(phone)) { E.resumeConv(r.conv.id); r.conv.paused = 0; } // al equipo siempre le contesta
       if (r.conv.paused) return { paused: true, reply: null };
+      // Clienta bloqueada por el equipo: Alba no le toma turnos; contesta una sola vez algo neutro y deja el chat en pausa para el equipo
+      if (E.isBlocked && E.isBlocked(r.conv.client_id)) { const body = 'Hola! Por el momento no tenemos disponibilidad para tomarte turnos. Gracias por entender 💛';
+        E.sendToConv(r.conv.id, { text: body, author: 'lia' }); E.handoff(r.conv.id, 'Clienta bloqueada: Alba no le toma turnos'); return { reply: body, engine: 'bloqueada' }; }
       // Cada mensaje tiene su respuesta, de a uno y en orden: si la clienta manda varios seguidos, Alba contesta el
       // primero y recién después arma la del siguiente, viendo lo que ya contestó (así no se repite ni se contradice).
       const myIn = E.db.get(`SELECT MAX(id) id FROM messages WHERE conversation_id=? AND direction='in'`, [r.conv.id]).id;
@@ -627,7 +673,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
           + ' Te esperamos 💛';
         E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); return { reply, engine: 'demora', conv: E.getConv(r.conv.id) };
       }
-      const ai = AI();
+      const ai = AI(); let aiDown = null;
       if (ai && E.settings().ai_enabled) {
         try {
           const before = E.getConv(r.conv.id).paused;
@@ -639,8 +685,19 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
             reply = 'Le paso tu consulta a una de las chicas para confirmarte bien los datos 💛'; engine = 'ia-bloqueada';
           } else { reply = cleanPet(out.text); engine = 'ia'; }
           if (!before && E.getConv(r.conv.id).paused && !reply) reply = 'Ya le paso tu mensaje a una de las chicas del equipo 💛 En un ratito te responden por acá.';
-        } catch (e) { log('IA falló, uso agente local: ' + e.message); }
+        } catch (e) { log('IA falló: ' + e.message); aiDown = e.message || 'error'; }
       }
+      // Si la IA no responde (sin créditos, caída), NO se usa el agente automático viejo (contesta cosas de antes):
+      // se le avisa a la clienta que ya le responden, el chat queda marcado y se avisa al equipo (como mucho cada 30 min).
+      if (aiDown) { const conv0 = E.getConv(r.conv.id);
+        E.setAttention(r.conv.id, '⚠️ Alba no pudo responder: contestale vos');
+        const st0 = conv0.state || {}; const now = E.now();
+        if (!st0.downReplyAt || now - st0.downReplyAt > 180) { reply = 'Hola! Ya te respondo en un ratito 😊'; E.saveState(r.conv.id, { ...st0, downReplyAt: now }); }
+        const g = E.settings(); if (!g.ai_down_alert_at || now - g.ai_down_alert_at > 30) { E.saveSettings({ ai_down_alert_at: now });
+          const credit = /credit|balance|billing|cr[eé]dito/i.test(aiDown);
+          E.staffAlert && E.staffAlert({ text: `⚠️ Alba no está pudiendo responder${credit ? ' porque la cuenta de la IA (Anthropic) se quedó sin crédito: cargá saldo en console.anthropic.com → Billing' : ' (falla de la IA)'}. Los chats que entren quedan marcados en el panel para responder a mano.`, params: ['Alba sin responder', credit ? 'La IA se quedó sin crédito' : 'Falla de la IA', 'Revisá los chats marcados', E.settings().public_url || 'el panel'] }); }
+        if (reply) { E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); }
+        return { reply, engine: 'ia-caida', conv: E.getConv(r.conv.id) }; }
       if (reply == null) reply = media ? localMedia(E, r.conv.id, media) : localAgent(E, r.conv.id, text);
       if (reply) { E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); if (engine === 'ia' && E.scheduleNudge) E.scheduleNudge(r.conv.id, reply); }
       return { reply, engine, conv: E.getConv(r.conv.id) };

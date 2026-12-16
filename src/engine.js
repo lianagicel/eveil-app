@@ -118,6 +118,7 @@ export const TEMPLATES = {
   eveil_consulta3: { category: 'MARKETING', body: 'Hola, {{1}}. Te escribo por última vez por lo de {{2}}, para no molestarte. Cuando quieras coordinar, escribime por acá y te busco un lugar 💛' },
   eveil_sena_pendiente: { category: 'UTILITY', body: 'Hola, {{1}}. Te escribimos del equipo de Éveil: reservaste {{2}} pero todavía no nos llegó la seña de {{3}}. Te guardamos el lugar un rato más. Podés pagarla acá: {{4}} o transferir al alias eveilestudio y mandarnos el comprobante por este chat.' },
   eveil_turno_liberado: { category: 'UTILITY', body: 'Hola, {{1}}. Como no nos llegó la seña, tuvimos que liberar el horario de {{2}} del {{3}}. Si lo querés igual, tengo {{4}}. ¿Te guardo alguno?' },
+  eveil_consulta_turno: { category: 'UTILITY', body: 'Hola {{1}}! Una clienta pide {{2}}, {{3}}, fuera de tu agenda. Estás para tomarlo? Respondé SI o NO (aviso de Alba, Éveil)' },
   eveil_alerta_equipo: { category: 'UTILITY', body: '⚠️ {{1}} — {{2}}. Servicio: {{3}}. Alba dejó de responder ese chat: escribile vos. Panel: {{4}} (aviso automático de Éveil)' },
   eveil_cuidados: { category: 'UTILITY', body: 'Hola, {{1}}. Te dejo los cuidados para tu {{2}} 💛 {{3}} Cualquier duda, escribinos por acá.' },
   eveil_demora: { category: 'UTILITY', body: 'Hola, {{1}}. Te escribo para avisarte que {{2}} viene con unos {{3}} minutos de demora con el turno anterior. Si preferís llegar un poquito más tarde, perfecto. Perdón por el cambio 💛' },
