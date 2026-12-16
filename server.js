@@ -61,6 +61,7 @@ const EXAMPLES = {
   eveil_cuidados: ['Sofía', 'laminado de cejas', 'Evitá mojarlas y maquillarlas durante 24 horas.'],
   eveil_demora: ['Sofía', 'Bianca', '15'],
   eveil_recibo: ['Sofía', 'esmaltado semipermanente', 'Pagaste en efectivo con 10% de descuento', '$ 32.400'],
+  eveil_consulta_turno: ['Rocío', 'kapping para Sofía Pérez', 'el viernes 19/12 a las 19:00'],
   eveil_sena_confirmada: ['Sofía', 'esmaltado semipermanente con Bianca', 'el jueves 4 a las 15:00'],
 };
 const TEMPLATE_EXAMPLES = (name, n) => Array.from({ length: n }, (_, i) => (EXAMPLES[name] || [])[i] || 'Sofía');
