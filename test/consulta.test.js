@@ -59,3 +59,16 @@ test('Mariano corrige hablando normal: Alba guarda la regla', async () => {
   let toolsSeen; const ai2 = async ({ tools }) => { toolsSeen = tools; return { content: [{ type: 'text', text: 'Hola!' }] }; };
   await createLia(E, { ai: ai2 }).handleInbound('5491155550000', 'hola'); assert.ok(!toolsSeen.some(t => t.name === 'guardar_correccion'));
 });
+
+test('a las 8:56 pide "para las 9": está libre pero es ya mismo → le pregunta a la profe, no dice que no hay', async () => {
+  const E = mk(); const svc = sid(E, 'Kapping con esmaltado semipermanente');
+  // un día y hora real libre; el reloj queda 4 minutos antes
+  let slot; for (let i = 1; i < 20 && !slot; i++) slot = E.findSlots({ serviceId: svc, date: addDays('2026-11-26', i) }).slots[0];
+  E.clock_.v = slot.start - 4;
+  const c = E.upsertClientByPhone('5491144449999', { first_name: 'Yenny' }); const conv = E.convForClient(c.id);
+  const { makeTools } = await import('../src/lia.js'); const T = makeTools(E, conv.id);
+  const r = T.horarios({ servicio_id: svc, fecha: slot.date, hora: slot.time });
+  assert.match(r.hora_pedida, /YA MISMO/);
+  const ask = E.askStaff({ convId: conv.id, serviceIds: [svc], start: slot.start }); assert.ok(ask.ok, JSON.stringify(ask));
+  assert.ok(ask.consultadas.includes(slot.proName));
+});
