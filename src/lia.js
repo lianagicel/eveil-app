@@ -98,6 +98,10 @@ export function makeTools(E, convId) {
           const all = E.findSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, date: fecha }).slots;
           const exact = all.filter(x => x.start === want);
           const near = all.filter(x => x.start !== want).sort((a, b) => Math.abs(a.start - want) - Math.abs(b.start - want)).slice(0, 2).sort((a, b) => a.start - b.start);
+          // Es muy pronto (menos de la anticipación mínima, ej. "para las 9" a las 8:55): si la profesional lo tiene libre, se le pregunta si llega
+          const soon = !exact.length && want > E.now() && E.findSlots({ serviceId: svc.id, clientId: conv().client_id, proId: pro?.id, date: fecha, minLead: 0 }).slots.some(x => x.start === want);
+          if (soon) { setState({ serviceId: svc.id, proId: pro?.id || null, offered: near, offeredAt: E.now(), thinking: false });
+            return { servicio: svc.name, hora_pedida: 'LIBRE EN LA AGENDA PERO ES YA MISMO: NO le digas que no hay. Usá consultar_equipo con esa fecha y hora (le pregunta a la profesional si llega) y decile "Dejame que lo confirmo con la profe y te digo enseguida 😊".', opciones_si_no_llega: near.map((x, i) => ({ opcion: i + 1, profesional: x.proName, cuando: E.slotLabel(x.start) })) }; }
           const offered = exact.length ? [exact[0]] : near;
           setState({ serviceId: svc.id, proId: pro?.id || null, offered, offeredAt: E.now(), thinking: false }); if (offered.length) E.markIntent(convId);
           return { servicio: svc.name, hora_pedida: exact.length ? 'LIBRE: ofrecé/reservá la opción 1' : 'NO ESTÁ EN AGENDA: no le digas que no. Usá consultar_equipo con esa fecha y hora y decile "Dejame que lo consulto con las chicas y te confirmo 😊". Si consultar_equipo no encuentra a nadie, ofrecé estas opciones cercanas', opciones: offered.map((x, i) => ({ opcion: i + 1, profesional: x.proName, cuando: E.slotLabel(x.start) })) }; } }

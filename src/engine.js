@@ -300,7 +300,7 @@ export function createEngine(db, opts = {}) {
   const busy = (proId, d) => all(`SELECT start_min, end_min FROM appointments WHERE pro_id=? AND date=? AND status IN ('pendiente_sena','confirmado','realizado')`, [proId, d]);
 
   // Regla de orden: 1) hace el servicio y tiene lugar real, 2) preferencia de la clienta, 3) prioridades del estudio
-  E.findSlots = ({ serviceId, clientId = null, proId = null, date = null, fromDate = null, days = null, part = null } = {}) => {
+  E.findSlots = ({ serviceId, clientId = null, proId = null, date = null, fromDate = null, days = null, part = null, minLead = null } = {}) => {
     const svc = E.getService(serviceId); if (!svc) return { slots: [], reason: 'NO_SERVICE' };
     const S = E.settings(), now = E.now();
     const client = clientId ? get('SELECT * FROM clients WHERE id=?', [clientId]) : null;
@@ -325,7 +325,7 @@ export function createEngine(db, opts = {}) {
         const b = busy(p.id, d);
         for (const [ws, we] of E.windows(p.id, d, hc)) {
           for (let t = ws; t + svc.duration <= we; t += (p.slot_step || S.slot_step)) {
-            if (t < now + S.min_lead_min) continue;
+            if (t < now + (minLead ?? S.min_lead_min)) continue;
             const m = t % DAY;
             if (part === 'manana' && m >= 13 * 60) continue;
             if (part === 'tarde' && m < 13 * 60) continue;

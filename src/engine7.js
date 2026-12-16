@@ -121,7 +121,7 @@ export function extend7(E) {
     const conv = E.getConv(convId); const c = E.getClient(conv.client_id);
     const { duration, svcs } = E.comboOf(serviceIds); if (!svcs.length) return { ok: false, error: 'Servicio inexistente' };
     const end = start + duration; const date = absDate(start);
-    if (start < E.now() + 30) return { ok: false, error: 'Ese horario ya pasó o es en menos de media hora' };
+    if (start < E.now() + 3) return { ok: false, error: 'Ese horario ya pasó' };
     if (!E.servicesFit({ serviceIds, start, end, clientId: c.id })) return { ok: false, error: 'SIN_PUESTO: a esa hora no hay mesa/camilla libre. Ofrecé los horarios más cercanos.' };
     let pros = E.prosFor(serviceIds); if (proName) pros = pros.filter(p => p.name.toLowerCase() === String(proName).toLowerCase());
     pros = pros.filter(p => !db.get(`SELECT 1 FROM appointments WHERE pro_id=? AND status IN ${LIVE} AND deleted_at IS NULL AND start_min<? AND end_min>?`, [p.id, end, start]) && E.proPhone(p.name));
@@ -134,7 +134,8 @@ export function extend7(E) {
     const who = [c.first_name, c.last_name].filter(Boolean).join(' ') || 'una clienta nueva';
     const svcTxt = svcs.map(x => x.name).join(' + '), when = humanSlot(start, now);
     for (const p of asked) { const pc = E.upsertClientByPhone(p.phone, {}); const pconv = E.convForClient(pc.id);
-      E.sendToConv(pconv.id, { text: `Hola ${p.name}! 🤍 ${who} pide ${svcTxt} ${when}, fuera de tu agenda. Estás para tomarlo? Respondeme SI o NO`, author: 'auto', template: 'eveil_consulta_turno', params: [p.name, `${svcTxt} para ${who}`, when] }); }
+      const soonTxt = start - now <= 90 ? `, o sea en ${start - now} minutos` : ', fuera de tu agenda';
+      E.sendToConv(pconv.id, { text: `Hola ${p.name}! 🤍 ${who} pide ${svcTxt} ${when}${soonTxt}. Estás para tomarlo? Respondeme SI o NO`, author: 'auto', template: 'eveil_consulta_turno', params: [p.name, `${svcTxt} para ${who}`, when] }); }
     E.setAttention(convId, `⏳ Consultando a ${asked.map(x => x.name).join(' y ')} por ${when}`);
     return { ok: true, id, consultadas: asked.map(x => x.name), cuando: when };
   };
