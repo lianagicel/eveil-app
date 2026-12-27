@@ -191,17 +191,36 @@ test('insumos: las chicas abren y terminan, se ve el stock y el aviso de reponer
   assert.ok(E.lowSupplies().some(s => s.id === base.id));
 });
 
-test('reserva sin seña: a la hora Alba le escribe, después se libera y le ofrece otros horarios', () => {
+test('reserva web sin seña y la clienta nunca escribió: no se le manda nada por WhatsApp, sólo se libera', () => {
   const clock = { v: toAbs('2026-11-26', '10:00') }; const E = mk(clock); const B = E.proByName('Bianca').id; const svc = [sid(E, 'Belleza de pies')];
   const t = E.publicTimes({ proId: B, serviceIds: svc, date: '2026-12-10' });
   const b = E.publicBook({ proId: B, serviceIds: svc, date: '2026-12-10', time: t[0], phone: '1160007777', first_name: 'Sin', last_name: 'Seña', birthdate: '1990-01-01', accept: true });
-  assert.match(b.pay_until, /60 minutos/);
-  clock.v = toAbs('2026-11-26', '11:01'); E.runJobs(); assert.ok(!E.getAppt(b.id).deleted_at, 'a la hora todavía no se libera');
-  const conv = E.convForClient(E.getAppt(b.id).client_id).id; const m1 = E.messages(conv).pop();
-  assert.strictEqual(m1.template, 'eveil_sena_pendiente'); assert.match(m1.body, /todavía no nos llegó la seña/); assert.match(m1.body, /\/turno\//);
-  clock.v = toAbs('2026-11-26', '11:31'); E.runJobs(); assert.ok(E.getAppt(b.id).deleted_at, 'a la hora y media se libera');
-  const m2 = E.messages(conv).pop(); assert.strictEqual(m2.template, 'eveil_turno_liberado');
-  assert.ok(E.getConv(conv).state.offered.length >= 1, 'le ofrece otros horarios para cerrar');
+  clock.v = toAbs('2026-11-26', '11:01'); E.runJobs(); clock.v = toAbs('2026-11-26', '11:31'); E.runJobs();
+  assert.ok(E.getAppt(b.id).deleted_at, 'a la hora y media se libera');
+  const conv = E.convForClient(E.getAppt(b.id).client_id).id;
+  assert.ok(!E.messages(conv).some(m => m.direction === 'out'), 'le mandó WhatsApp a alguien que nunca escribió');
+});
+
+test('reserva sin seña de alguien que escribió por WhatsApp: un recordatorio y después le ofrece otros horarios', () => {
+  const clock = { v: toAbs('2026-11-26', '10:00') }; const E = mk(clock); const B = E.proByName('Bianca').id; const svc = [sid(E, 'Belleza de pies')];
+  const t = E.publicTimes({ proId: B, serviceIds: svc, date: '2026-12-10' });
+  E.recordInbound('5491160007777', 'hola, reservé por la web');
+  const b = E.publicBook({ proId: B, serviceIds: svc, date: '2026-12-10', time: t[0], phone: '1160007777', first_name: 'Sin', last_name: 'Seña', birthdate: '1990-01-01', accept: true });
+  clock.v = toAbs('2026-11-26', '11:01'); E.runJobs(); assert.ok(!E.getAppt(b.id).deleted_at);
+  const conv = E.convForClient(E.getAppt(b.id).client_id).id; assert.match(E.messages(conv).pop().body, /no nos llegó la seña/);
+  clock.v = toAbs('2026-11-26', '11:31'); E.runJobs(); assert.ok(E.getAppt(b.id).deleted_at);
+  assert.match(E.messages(conv).pop().body, /liberar el horario/);
+});
+
+test('el equipo está hablando con la clienta: no le cae el aviso de seña ni se libera el turno solo', () => {
+  const clock = { v: toAbs('2026-11-26', '10:00') }; const E = mk(clock); const B = E.proByName('Bianca').id; const svc = [sid(E, 'Belleza de pies')];
+  const t = E.publicTimes({ proId: B, serviceIds: svc, date: '2026-12-10' });
+  const r = E.recordInbound('5491160008888', 'hola, quiero dos turnos');
+  E.sendToConv(r.conv.id, { text: 'Genial! Ya las agendo', author: 'equipo (celular)' });
+  const b = E.publicBook({ proId: B, serviceIds: svc, date: '2026-12-10', time: t[0], phone: '1160008888', first_name: 'Flor', last_name: 'X', birthdate: '1990-01-01', accept: true });
+  clock.v = toAbs('2026-11-26', '11:01'); E.runJobs(); clock.v = toAbs('2026-11-26', '11:31'); E.runJobs();
+  assert.ok(!E.getAppt(b.id).deleted_at, 'se liberó un turno que manejaba el equipo');
+  assert.ok(!E.messages(r.conv.id).some(m => /no nos llegó la seña|liberar el horario/.test(m.body || '')));
 });
 
 test('dos turnos el mismo día: UN recordatorio y UNA confirmación de seña; con mail, ningún WhatsApp', () => {
