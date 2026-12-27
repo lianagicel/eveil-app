@@ -378,14 +378,25 @@ export function extend(E) {
 
   // ---------------- señas vencidas y confirmación de asistencia ----------------
   E.jobHandlers = E.jobHandlers || {};
+  // Mensajes automáticos de seña: sólo a quien le escribió al WhatsApp del estudio en las últimas 24 h (gratis y con contexto).
+  // A quien reservó por la web y nunca escribió, no se le manda nada. Uno por clienta cada 3 h.
+  const waTalking = convId => !!get(`SELECT 1 FROM messages WHERE conversation_id=? AND direction='in' AND created_at>=? LIMIT 1`, [convId, E.now() - 24 * 60]);
+  const AUTO_LIKE = { eveil_turno_liberado: '%liberar el horario%', eveil_sena_pendiente: '%no nos llegó la seña%' };
+  const recentAuto = (convId, tpl) => !!get(`SELECT 1 FROM messages WHERE conversation_id=? AND direction='out' AND (template=? OR body LIKE ?) AND created_at>=? LIMIT 1`, [convId, tpl, AUTO_LIKE[tpl], E.now() - 180]);
+  // Si alguien del equipo está hablando con la clienta (escribió a mano en las últimas 12 h) o el chat está pausado, los automáticos no se meten
+  const teamTalking = convId => { const c = get('SELECT paused FROM conversations WHERE id=?', [convId]); if (c && c.paused) return true;
+    return !!get(`SELECT 1 FROM messages WHERE conversation_id=? AND direction='out' AND author NOT IN ('lia','auto') AND created_at>=? LIMIT 1`, [convId, E.now() - 12 * 60]); };
   E.extraHandlers = {
     sena_vencida(j) {
       const a = E.getAppt(j.appointment_id); if (!a || a.deleted_at) return ['omitido', 'el turno ya no existe'];
       if (a.status !== 'pendiente_sena') return ['omitido', 'la seña ya está'];
       if (a.receipt_pending) return ['omitido', 'hay un comprobante por verificar'];
+      { const cv = E.convForClient(a.client_id); if (teamTalking(cv.id)) { E.setAttention && E.setAttention(cv.id, `⏳ ${a.first_name || 'La clienta'} tiene un turno sin seña (${fmtDate(a.date)} ${a.time}): lo maneja el equipo`); return ['omitido', 'el equipo está hablando con la clienta: no se libera solo']; } }
       E.cancelAppt({ id: a.id, by: 'Sistema', reason: 'Seña no abonada a tiempo' });
       const conv = E.convForClient(a.client_id); const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]);
       if (!c.followup_optin || c.phone_valid === 0) return ['omitido', 'turno liberado (sin mensaje: no acepta o sin WhatsApp)'];
+      if (!waTalking(conv.id)) return ['omitido', 'turno liberado (sin mensaje: no escribió por WhatsApp)'];
+      if (recentAuto(conv.id, 'eveil_turno_liberado')) return ['omitido', 'turno liberado (ya se le avisó de otro)'];
       // le ofrece otros horarios reales: si contesta "la primera", Alba lo reserva
       const off = E.offerSlots({ serviceId: a.service_id, clientId: a.client_id, proId: a.pro_id });
       const alt = off.slots.length ? E.slotsText(off.slots) : null;
@@ -404,6 +415,9 @@ export function extend(E) {
     if (!j.dedupe_key.endsWith(':' + a.start_min)) return ['omitido', 'el turno cambió'];
     const c = get('SELECT * FROM clients WHERE id=?', [a.client_id]); if (c.phone_valid === 0) return ['omitido', 'sin WhatsApp válido'];
     const conv = E.convForClient(c.id); const link = `${st.public_url}/turno/${a.token}`, when = humanSlot(a.start_min, E.now());
+    if (!waTalking(conv.id)) return ['omitido', 'no escribió por WhatsApp: no se le manda'];
+    if (teamTalking(conv.id)) return ['omitido', 'el equipo está hablando con la clienta'];
+    if (recentAuto(conv.id, 'eveil_sena_pendiente')) return ['omitido', 'ya se le recordó otra seña'];
     const name = 'Te escribimos de Éveil. ';
     const text = `Hola${c.first_name ? ', ' + c.first_name : ''}. ${name}Vi que reservaste ${lc(a.service_name)} ${when} con ${a.pro_name}, pero todavía no nos llegó la seña de ${money(a.deposit_amount - a.paid)}. Te guardo el lugar un rato más.\nPodés pagarla acá: ${link}${st.mp_enabled ? ' (Mercado Pago, con cualquier tarjeta)' : ''}\nO transferir al alias *${st.bank_alias}* (a nombre de ${st.bank_holder}) y mandarme el comprobante por acá.\n¿Te quedó alguna duda o preferís otro horario?`;
     E.saveState(conv.id, { ...conv.state, origin: 'sena_rescate', rescueAppt: a.id, serviceId: a.service_id });

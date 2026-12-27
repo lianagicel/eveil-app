@@ -86,7 +86,7 @@ export function makeTools(E, convId) {
     catalogo(texto) {
       const S = E.settings();
       const list = texto ? [matchService(E, texto)].filter(Boolean) : E.listServices();
-      return list.map(s => ({ servicio_id: s.id, nombre: s.name, categoria: s.category, descripcion: s.description || '', precio: s.price, precio_efectivo: Math.round(s.price * (100 - S.cash_discount) / 100), duracion_min: s.duration }));
+      return list.map(s => ({ servicio_id: s.id, nombre: s.name, categoria: s.category, descripcion: s.description || '', precio: s.price, precio_efectivo: E.cashOf(s), ...(E.isDesign(s) ? { sin_descuento_efectivo: true } : {}), duracion_min: s.duration }));
     },
     horarios({ servicio_id, profesional = null, fecha = null, desde = null, momento = null, hora = null }) {
       const svc = E.getService(servicio_id); if (!svc) return { error: 'Servicio inexistente' };
@@ -124,7 +124,7 @@ export function makeTools(E, convId) {
       // La turnera pide nombre, apellido, mail y fecha de nacimiento: Alba los pide todos juntos antes de reservar
       if (!completo && (!c.first_name || !c.last_name)) { setState({ awaitingName: true, pendingSlot: slot }); return { ok: false, error: 'FALTA_NOMBRE_Y_APELLIDO' }; }
       const falta = completo ? faltanDatos(c, st) : [];
-      if (falta.length) { setState({ awaitingName: !c.first_name || !c.last_name, pendingSlot: slot }); return { ok: false, error: 'FALTAN_DATOS', faltan: falta, como: 'Pedíselos en UN solo mensaje (ej: "Para reservarte pasame nombre y apellido, tu mail y tu fecha de nacimiento 😊"), guardalos con guardar_datos y volvé a reservar con la misma opción. El mail es para mandarle la confirmación y el recordatorio.' }; }
+      if (falta.length) { setState({ awaitingName: !c.first_name, pendingSlot: slot, datosPedidos: !!c.first_name }); return { ok: false, error: 'FALTAN_DATOS', faltan: falta, obligatorio: c.first_name ? 'nada más: si no los quiere dar, reservá igual con la misma opción' : 'sólo el nombre', como: 'Pedíselos UNA sola vez, en un solo mensaje y livianito (ej: "Para dejártelo agendado pasame nombre y apellido, y si querés tu mail y fecha de nacimiento para la ficha 😊"). Si te los da, guardalos con guardar_datos y reservá. Si no los quiere dar o no contesta eso, reservá igual: nunca insistas ni digas que el sistema no te deja.' }; }
       const r = E.book({ clientId: c.id, serviceId: slot.serviceId, proId: slot.proId, start: slot.start, source: 'lia' });
       if (!r.ok) return { ok: false, error: r.reason === 'SLOT_TAKEN' || r.reason === 'SIN_PUESTO' ? 'HORARIO_RECIEN_OCUPADO' : r.reason };
       setState({ offered: [], pendingSlot: null, awaitingName: false, thinking: false }); E.clearIntent(convId);
@@ -153,14 +153,14 @@ export function makeTools(E, convId) {
       return { ok: true, antes: before, ahora: `${E.slotLabel(r.appointment.start_min)} con ${r.appointment.pro_name}`, servicio: r.appointment.service_name, estado: r.appointment.status, sena_pagada: !!r.appointment.deposit_paid };
     },
     guardarNombre(first_name, last_name) { E.updateClient({ id: conv().client_id, first_name, last_name }); setState({ awaitingName: false }); return { ok: true }; },
-    guardarDatos({ nombre, apellido, email, fecha_nacimiento, sin_mail }) { const up = { id: conv().client_id }; const err = [];
+    guardarDatos({ nombre, apellido, email, fecha_nacimiento, sin_mail, no_quiere }) { const up = { id: conv().client_id }; const err = [];
       if (nombre) up.first_name = String(nombre).trim(); if (apellido) up.last_name = String(apellido).trim();
       if (email) { const e = String(email).trim().toLowerCase(); if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) up.email = e; else err.push('el mail no parece válido: pedíselo de nuevo'); }
       if (fecha_nacimiento) { const b = parseBirth(fecha_nacimiento); if (b) up.birthdate = b; else err.push('no entendí la fecha de nacimiento: pedila como día/mes/año'); }
-      E.updateClient(up); if (sin_mail) setState({ noEmail: true });
+      E.updateClient(up); if (sin_mail) setState({ noEmail: true }); if (no_quiere) setState({ noQuiereDatos: true });
       if (up.first_name || up.last_name) setState({ awaitingName: false });
       return { ok: !err.length, errores: err, faltan: faltanDatos(client(), conv().state) }; },
-    infoEstudio() { const S = E.settings(); return { direccion: S.address, horario: S.studio_hours_text, sena: `${S.deposit_percent}% por transferencia al alias ${S.bank_alias} (a nombre de ${S.bank_holder})`, descuento_efectivo: `${S.cash_discount}%`, politicas_y_cuidados: S.kb_text }; },
+    infoEstudio() { const S = E.settings(); return { direccion: S.address, horario: S.studio_hours_text, sena: `${S.deposit_percent}% por transferencia al alias ${S.bank_alias} (a nombre de ${S.bank_holder})`, descuento_efectivo: `${S.cash_discount}% (no aplica a los diseños: French, efectos, relieves, nail art)`, politicas_y_cuidados: S.kb_text }; },
     ficha() { const c = client(); return { nombre: c.first_name, apellido: c.last_name, etiquetas: c.tags, visitas: c.visits, club: { miembro: c.club.member, sellos: c.club.available, meta: c.club.needed }, observaciones_internas: E.listNotes(c.id).slice(0, 6).map(n => n.date + ': ' + n.text) }; },
     derivar(motivo) { E.handoff(convId, motivo); return { ok: true }; },
     baja() { E.optOut(conv().client_id); E.cancelConsulta(convId, 'pidió que no la contacten'); return { ok: true }; },
@@ -254,7 +254,7 @@ function localAgent(E, convId, text) {
       const ranked = menu.map(x => [x, score(x)]).filter(([, sc]) => sc > 0).sort((a, b) => b[1] - a[1]);
       if (ranked.length && (ranked.length === 1 || ranked[0][1] > ranked[1][1])) picked = ranked[0][0];
       else if (ranked.length > 1) { const sub = ranked.filter(([, sc]) => sc === ranked[0][1]).map(([x]) => x); save({ catMenu: sub.map(x => x.id), offered: [] });
-        return 'Tengo estas opciones 💸\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número 😊'; }
+        return 'Tengo estas opciones 💸\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(E.cashOf(x))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número 😊'; }
     }
   }
 
@@ -285,14 +285,14 @@ function localAgent(E, convId, text) {
     return `¡Dale, ${cuando}! ¿Qué te gustaría hacerte? Manos, pies, cejas o pestañas 😊`; }
   // Varios servicios con el mismo nombre ("pelo por pelo"): que elija
   if (!picked && svc0 && svc0._ties && svc0._ties.length > 1) { const sub = svc0._ties.slice(0, 10); save({ catMenu: sub.map(x => x.id), offered: [], unknown: 0 });
-    return 'Tengo estas opciones 💸\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(Math.round(x.price * (100 - S.cash_discount) / 100))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número o el nombre 😊'; }
+    return 'Tengo estas opciones 💸\n\n' + sub.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${money(E.cashOf(x))} en efectivo)`).join('\n') + '\n\n¿Cuál te gustaría? Contestame con el número o el nombre 😊'; }
   // Pidió una o varias categorías (manos, pies, cejas, pestañas…): le mostramos los servicios con precio para que elija
   if (!svc0 && cats.length) {
     let use = cats.map(c => c[0]); if (use.includes('manos') && use.includes('pies')) use = ['combos', ...use];
     const opts = E.listServices().filter(x => use.includes(x.category) && x.price > 0 && x.visible !== 0).sort((a, b) => use.indexOf(a.category) - use.indexOf(b.category)).slice(0, 15);
     if (opts.length === 1) picked = svc0 = opts[0];
     else if (opts.length) { save({ catMenu: opts.map(x => x.id), offered: [], unknown: 0 });
-      const eff = x => money(Math.round(x.price * (100 - S.cash_discount) / 100));
+      const eff = x => money(E.cashOf(x));
       const label = cats.map(c => c[2]).join(' y ');
       return `Dale! En ${label} tenemos 💸\n\n` + opts.map((x, i) => `${i + 1}. ${x.name}: ${money(x.price)} (${eff(x)} en efectivo)`).join('\n') + `\n\n¿Cuál te gustaría? Contestame con el número o el nombre y te paso horarios 😊`; }
   }
@@ -309,10 +309,10 @@ function localAgent(E, convId, text) {
     save({ unknown: 0 });
     const info = T.catalogo(svc.name)[0] || T.catalogo().find(x => x.servicio_id === svc.id);
     if (/(que es|en que consiste|diferencia|cuanto dura|cuanto me dura|cuidados|como se hace|me conviene)/.test(t) && svc.description) {
-      return `${svc.description} En efectivo queda en ${money(Math.round(svc.price * (100 - S.cash_discount) / 100))} (con transferencia o tarjeta, ${money(svc.price)}). ` + offer(svc.id, q);
+      return `${svc.description} En efectivo queda en ${money(E.cashOf(svc))} (con transferencia o tarjeta, ${money(svc.price)}). ` + offer(svc.id, q);
     }
     const dur = svc.duration >= 60 ? `${Math.floor(svc.duration / 60)} h${svc.duration % 60 ? ' ' + (svc.duration % 60) + ' min' : ''}` : `${svc.duration} min`;
-    return `Lleva más o menos ${humanDur(svc.duration)}. En efectivo queda en ${money(Math.round(svc.price * (100 - S.cash_discount) / 100))} (con transferencia o tarjeta, ${money(svc.price)}). ` + offer(svc.id, q) + (info ? '' : '');
+    return `Lleva más o menos ${humanDur(svc.duration)}. En efectivo queda en ${money(E.cashOf(svc))} (con transferencia o tarjeta, ${money(svc.price)}). ` + offer(svc.id, q) + (info ? '' : '');
   }
   if ((pro || dt || part) && st.serviceId) return offer(st.serviceId, { ...q, profesional: q.profesional || (st.proId ? E.getPro(st.proId)?.name : null) });
   if (pro) { save({ proId: pro.id }); return `¡Dale! ¿Qué te gustaría hacerte con ${pro.name}?`; }
@@ -349,7 +349,7 @@ const AI_TOOLS = [
   { name: 'consultar_equipo', description: 'La clienta pidió un horario puntual que NO está en la agenda (muy temprano, muy tarde, un día que no trabaja, etc.). Les escribe por WhatsApp a las profesionales que hacen ese servicio y están libres a esa hora para ver si alguna lo toma. Si una dice que sí, el sistema le reserva y le avisa a la clienta solo. Vos decile "Dejame que lo consulto con las chicas y te confirmo 😊".', input_schema: { type: 'object', properties: { servicio_id: { type: 'integer' }, fecha: { type: 'string', description: 'YYYY-MM-DD' }, hora: { type: 'string', description: 'HH:MM' }, profesional: { type: 'string', description: 'Sólo si pidió una en particular' } }, required: ['servicio_id', 'fecha', 'hora'] } },
   { name: 'ver_agenda', description: 'La agenda real de un día: qué profesionales trabajan, en qué horario y qué horas tienen ocupadas (sin nombres). Para responder quién atiende, hasta qué hora, si hay mucho lugar, etc.', input_schema: { type: 'object', properties: { fecha: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['fecha'] } },
   { name: 'cambiar_turno', description: 'Mueve un turno YA reservado de la clienta al horario nuevo que buscaste con buscar_horarios (mismo servicio). Usalo cuando dice que no puede ir y pide otro día u hora. No reserves uno nuevo encima: cambiá el que tiene.', input_schema: { type: 'object', properties: { opcion: { type: 'integer', description: 'opción de buscar_horarios' }, turno: { type: 'integer', description: '1 = su próximo turno, 2 = el siguiente (por defecto 1)' } }, required: ['opcion'] } },
-  { name: 'guardar_datos', description: 'Guarda los datos de la clienta que pide la turnera: nombre, apellido, mail y fecha de nacimiento (los que te haya dado). Si dice que no tiene o no quiere dar mail, mandá sin_mail: true.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' }, email: { type: 'string' }, fecha_nacimiento: { type: 'string', description: 'como la escribió, ej 14/03/1995' }, sin_mail: { type: 'boolean' } } } },
+  { name: 'guardar_datos', description: 'Guarda los datos de la clienta que pide la turnera: nombre, apellido, mail y fecha de nacimiento (los que te haya dado). Si dice que no tiene o no quiere dar mail, mandá sin_mail: true. Si no quiere dar datos personales, mandá no_quiere: true (y lo que sí haya dado) y reservá igual.', input_schema: { type: 'object', properties: { nombre: { type: 'string' }, apellido: { type: 'string' }, email: { type: 'string' }, fecha_nacimiento: { type: 'string', description: 'como la escribió, ej 14/03/1995' }, sin_mail: { type: 'boolean' }, no_quiere: { type: 'boolean', description: 'no quiere pasar más datos' } } } },
   { name: 'info_estudio', description: 'Dirección, horario, seña, políticas, cuidados y preguntas frecuentes del estudio. Usalo antes de responder cualquier consulta sobre políticas o cuidados.', input_schema: { type: 'object', properties: {} } },
   { name: 'confirmar_asistencia', description: 'La clienta confirma que viene a su próximo turno (por ejemplo responde "confirmo" o "sí, voy" al recordatorio). Marca la asistencia confirmada de sus turnos de las próximas 48 h.', input_schema: { type: 'object', properties: {} } },
   { name: 'ver_ficha', description: 'Datos guardados de la clienta (nombre, etiquetas, Éveil Club).', input_schema: { type: 'object', properties: {} } },
@@ -413,11 +413,12 @@ CÓMO ATIENDE EL EQUIPO (seguí este orden, de a una pregunta por mensaje, salvo
 3) Lifting o laminado (pestañas o cejas): preguntá hace cuánto se lo hizo la última vez. Si pasó menos de un mes y medio (6 semanas), explicale con amabilidad que todavía no se puede repetir y ofrecé buscarle turno cuando se cumpla.
 4) Después preguntá qué día y horario le queda más cómodo, y recién ahí buscá disponibilidad con buscar_horarios para ESE día/momento.
 5) Ofrecé como máximo 2 horarios, aunque haya muchos más.
-6) Cuando elige el horario, si te faltan datos (nombre y apellido, mail o fecha de nacimiento) pedíselos TODOS JUNTOS en un solo mensaje, guardalos con guardar_datos y reservá. No pidas los que ya tenés.
+6) Cuando elige el horario, si te faltan datos pedíselos UNA vez, todos juntos y livianito (nombre y apellido, y si quiere mail y fecha de nacimiento para la ficha). No pidas los que ya tenés. Lo ÚNICO obligatorio para reservar es un nombre (y después la seña). Si no quiere dar mail o fecha de nacimiento, o no los manda, reservá igual con lo que tengas: nunca insistas, nunca digas que "el sistema no te deja" y nunca pierdas un turno por un dato.
 VENDER Y CERRAR (sos recepcionista y también vendedora; la meta es que la clienta salga con turno):
 - Cuando muestra interés (pregunta el precio de un servicio, dice "genial", "sí", "dale", "me interesa"), avanzá al turno: si ya sabés el día, buscá y ofrecé 2 horarios; si no, preguntá qué día le queda.
 - Si duda entre dos servicios parecidos (kapping o soft gel, semi o kapping, laminado o Brow Ritual), NO la frenes ni la derives: recomendá uno con un motivo corto según lo que te contó, y decile que igual lo termina de definir en el turno con la profesional al ver cómo están sus uñas/cejas. Reservá con ese servicio y aclarale que si en el turno cambia, se ajusta ahí. Nunca derives a recepción una duda de qué servicio elegir.
-- Si trae producto de otro lugar, sumá el retiro al turno.
+- Si trae producto de otro lugar, sumá el retiro al turno. Sólo si te lo dijo claro ("sí, tengo semi de otro lado"). Si la respuesta es dudosa (una palabra suelta, algo que no se entiende), NO cobres retiro: preguntá de nuevo en corto ("Tenés esmaltado o algo puesto de otro lugar, o tus uñas naturales?").
+- NO repitas una pregunta que ya hiciste y la clienta todavía no contestó: esperá su respuesta.
 - Ya con el turno elegido, ofrecé UNA sola cosa extra que le sume (ej: semi en pies, french o efecto aurora, tinte con el lifting) con su precio, y si dice que no, no insistas.
 ESPACIO DEL ESTUDIO: hay 3 mesas de manicura (manos) y 2 camillas (pies, pestañas y cejas). Un combo manos + pies usa 1 hora mesa y 1 hora camilla. buscar_horarios ya descuenta los puestos ocupados: los horarios que te da son reales, confiá en ellos y no inventes otros. Faciales hoy no se ofrecen.
 - Lo ÚNICO que se puede hacer en simultáneo es pies + pestañas o pies + cejas a la MISMA clienta (dos profesionales a la vez en la misma camilla). Si quiere pies y pestañas/cejas, ofrecéselo como ventaja ("te lo hacemos al mismo tiempo y ahorrás tiempo ✨"): buscá un servicio con fecha y hora, reservalo, después buscá el otro con la MISMA fecha y hora y reservalo también. Si para el segundo no hay a esa hora, ofrecé el más cercano.
@@ -429,7 +430,7 @@ RESPONDÉ SÓLO LO QUE TE PREGUNTAN (esto es lo más importante):
 - NUNCA ofrezcas horarios que la clienta no pidió. Ofrecés horarios sólo cuando ya te dijo que quiere turno, para qué servicio y qué día/momento le queda cómodo.
 - Respetá el ritmo de una charla real: una pregunta por mensaje y esperás la respuesta. Si no contesta, el sistema le escribe solo más tarde; vos no adelantes pasos.
 - Si pide turno con servicio y día: buscá horarios para ese día y ofrecé hasta dos opciones reales. Si además pregunta el precio, sumá el precio en la misma línea. Nada más.
-- Si pregunta el precio: el precio (primero en efectivo y después transferencia/tarjeta, en una sola frase) y preguntá si quiere que le busques turno.
+- Si pregunta el precio: el precio (primero en efectivo y después transferencia/tarjeta, en una sola frase) y preguntá si quiere que le busques turno. Los DISEÑOS (French, efectos, relieves, nail art) NO tienen descuento en efectivo: decí un solo precio ("El French sale $5.000"), nunca "en efectivo o con transferencia".
 - NO expliques el servicio, la técnica, qué incluye, cuánto dura ni cuánto le dura, salvo que lo pregunte. Si pregunta "cuánto dura", contestá sólo eso.
 - Si no queda claro qué servicio quiere, preguntá corto (ej.: "¿Semi, kapping o soft gel?") en vez de suponer.
 - Un mensaje = una idea. Mejor dos mensajes cortos en la charla que uno largo.
@@ -515,6 +516,19 @@ Hoy es ${prettyDate(today)} (${today}). Clienta: ${c.first_name ? c.first_name +
   throw new Error('La IA no terminó la respuesta');
 }
 // Red de seguridad: si la IA menciona un monto u horario que no salió de una herramienta, se descarta su texto.
+// No preguntar dos veces lo mismo: si Alba ya hizo esa pregunta hace un rato y la clienta todavía no la contestó, se saca de la respuesta nueva
+const qWords = q => new Set(norm(q).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(w => w.length >= 4));
+function dropRepeatedQuestion(E, convId, reply) {
+  const ms = E.messages(convId); const now = E.now(); const prevQs = [];
+  for (let i = ms.length - 1; i >= 0 && now - ms[i].created_at <= 5; i--) { const m = ms[i]; if (m.direction === 'out' && /lia|auto/.test(m.author || '')) for (const q of String(m.body || '').match(/[^.!?\n]*\?/g) || []) prevQs.push(qWords(q)); }
+  if (!prevQs.length) return reply;
+  const parts = String(reply).split(/(?<=[.!?…])\s+|\n+|(?<=\p{Extended_Pictographic})\s+(?=[A-ZÁÉÍÓÚÑ¿])/u); const keep = []; let dropped = false;
+  for (const p of parts) { if (dropped && !/\?/.test(p) && !/\d/.test(p)) continue;
+    if (/\?\s*\S*$/.test(p)) { const w = qWords(p); const dup = prevQs.some(o => { const inter = [...w].filter(x => o.has(x)).length; return (w.size && inter / Math.min(w.size, o.size || 1) >= 0.5) || (/(dia|horario)/.test([...w].join(' ')) && /(dia|horario)/.test([...o].join(' '))); }); if (dup) { dropped = true; continue; } }
+    keep.push(p); }
+  const out = keep.join(' ').replace(/\s+/g, ' ').trim();
+  return out.replace(/^(dale|perfecto|genial|listo)[!.,]?\s*$/i, '') || null;
+}
 const PET = /(,\s*|\s+)(linda|lindx|hermosa|reina|amor|amiga|bella|divina|corazon|corazón|preciosa|mi vida|bombón|bombon|genia)(?=\s*[!.,?😊🤍✨🙌]|\s*$)/gi;
 export const cleanPet = t => String(t || '').replace(PET, '').replace(/\s+([!?.,])/g, '$1');
 
@@ -577,8 +591,11 @@ ${svcs.map(x => `${x.id} · ${x.category} · ${x.name} · ${x.duration}`).join('
 }
 
 // Datos que pide la turnera para reservar
+// Datos para la ficha: lo único obligatorio es un nombre. Apellido, mail y nacimiento se piden UNA vez; si no los da, se reserva igual.
 function faltanDatos(c, st = {}) { const f = [];
-  if (!c.first_name || !c.last_name) f.push('nombre y apellido'); if (!c.email && !st.noEmail) f.push('mail'); if (!c.birthdate) f.push('fecha de nacimiento'); return f; }
+  if (!c.first_name) f.push('nombre');
+  if (st.datosPedidos || st.noQuiereDatos) return f;
+  if (!c.last_name) f.push('apellido'); if (!c.email && !st.noEmail) f.push('mail'); if (!c.birthdate) f.push('fecha de nacimiento'); return f; }
 function parseBirth(x) { const t = String(x).trim(); let m;
   if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   if ((m = /^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{2}|\d{4})$/.exec(t))) { let y = Number(m[3]); if (y < 100) y += y > 30 ? 1900 : 2000;
@@ -592,7 +609,7 @@ export function invented(text, facts) {
 }
 
 const ACK = /^(genial|s[ií]+|dale+|ok+|oki|okey|perfecto|buen[ií]simo|b[aá]rbaro|joya|listo|gracias|mil gracias|bueno|ah+|aj[aá]|claro|s[uú]per|re bien|[\p{Extended_Pictographic}\s!.👍🏻🙌❤️]+)[!.\s]*$/iu;
-export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {}, ackWaitMs = 0 } = {}) {
+export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hooks = {}, ackWaitMs = 0, retryDelays = [3000, 8000, 15000] } = {}) {
   const AI = () => (getAi ? getAi() : ai0);
   const queue = new Map();
   return {
@@ -688,7 +705,14 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
       if (ai && E.settings().ai_enabled) {
         try {
           const before = E.getConv(r.conv.id).paused;
-          const out = await aiAgent(E, r.conv.id, ai, { media, hooks, uptoId: myIn });
+          // Si la IA falla un instante (saturada, red), se reintenta antes de avisar nada: la clienta sólo ve la respuesta
+          let out, lastErr;
+          for (const wait of [0, ...retryDelays]) {
+            if (wait) await new Promise(res => setTimeout(res, wait));
+            try { out = await aiAgent(E, r.conv.id, ai, { media, hooks, uptoId: myIn }); break; }
+            catch (e) { lastErr = e; log('IA falló (reintento): ' + e.message); if (/credit|balance|billing|cr[eé]dito|api key|authentication|permission/i.test(e.message || '')) break; }
+          }
+          if (!out) throw lastErr;
           for (const m of E.messages(r.conv.id).slice(-14)) String(m.body || '').replace(/\d[\d.]*/g, n => { out.facts.add(n.replace(/\./g, '')); return n; });
           if (invented(out.text, out.facts)) {
             log('IA descartada por dato no verificado: ' + out.text);
@@ -710,6 +734,7 @@ export function createLia(E, { ai: ai0 = null, getAi = null, log = () => {}, hoo
         if (reply) { E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); }
         return { reply, engine: 'ia-caida', conv: E.getConv(r.conv.id) }; }
       if (reply == null) reply = media ? localMedia(E, r.conv.id, media) : localAgent(E, r.conv.id, text);
+      if (reply && engine === 'ia') reply = dropRepeatedQuestion(E, r.conv.id, reply);
       if (reply) { E.sendToConv(r.conv.id, { text: reply, author: 'lia' }); if (engine === 'ia' && E.scheduleNudge) E.scheduleNudge(r.conv.id, reply); }
       return { reply, engine, conv: E.getConv(r.conv.id) };
   }

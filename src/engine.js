@@ -739,11 +739,16 @@ export function createEngine(db, opts = {}) {
     run('INSERT INTO payments(appointment_id, sale_id, client_id, pro_id, kind, method, amount, note, day, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
       [appointment_id, sale_id, client_id, pro_id, kind, method, Math.round(Number(amount) || 0), note, absDate(E.now()), E.now()]).lastId;
   E.cashPrice = n => Math.round(n * (100 - E.settings().cash_discount) / 100);
+  // Los diseños (French, efectos, relieves, nail art) no tienen descuento en efectivo: mismo precio pague como pague
+  E.isDesign = svc => !!svc && ((svc.nail_art_level || 0) > 0 || /dise[ñn]o|french|efecto|aurora|relieve|3d|nail ?art|deco/i.test(svc.name || ''));
+  E.cashOf = svc => E.isDesign(svc) ? svc.price : E.cashPrice(svc.price);
   // Precio de lista (servicio + extras), precio efectivo, lo cobrado y los dos saldos
   E.apptMoney = a => {
-    const items = all('SELECT i.*, s.name FROM appointment_items i JOIN services s ON s.id=i.service_id WHERE appointment_id=? ORDER BY i.id', [a.id]);
+    const items = all('SELECT i.*, s.name, s.nail_art_level FROM appointment_items i JOIN services s ON s.id=i.service_id WHERE appointment_id=? ORDER BY i.id', [a.id]);
     const list = (a.price || 0) + items.reduce((t, i) => t + i.price, 0);
-    const cash = E.cashPrice(list);
+    const mainSvc = get('SELECT * FROM services WHERE id=?', [a.service_id]);
+    const designs = (mainSvc && E.isDesign(mainSvc) ? (a.price || 0) : 0) + items.filter(i => E.isDesign(i)).reduce((t, i) => t + i.price, 0);
+    const cash = E.cashPrice(list - designs) + designs;
     const paid = get(`SELECT COALESCE(SUM(amount),0) n FROM payments WHERE appointment_id=? AND kind IN ('sena','saldo','gift')`, [a.id]).n;
     const tips = get(`SELECT COALESCE(SUM(amount),0) n FROM payments WHERE appointment_id=? AND kind='propina'`, [a.id]).n;
     // si el saldo se pagó en efectivo con el descuento, el turno queda saldado; ausentes y cancelados no deben nada
